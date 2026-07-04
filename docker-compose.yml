@@ -1,0 +1,45 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: letterly
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  whisper:
+    build: ./whisper-service
+    restart: unless-stopped
+    environment:
+      WHISPER_MODEL: small
+    volumes:
+      - whisper_models:/root/.cache/whisper
+
+  web:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      whisper:
+        condition: service_started
+    volumes:
+      - recordings:/recordings
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/letterly
+      WHISPER_SERVICE_URL: http://whisper:8000
+      RECORDINGS_PATH: /recordings
+
+volumes:
+  pg_data:
+  recordings:
+  whisper_models:
