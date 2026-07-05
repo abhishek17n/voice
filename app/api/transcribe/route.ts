@@ -1,13 +1,29 @@
 import { NextRequest, NextResponse } from "next/server";
-import { writeFile } from "fs/promises";
+import { writeFile, readFile, unlink } from "fs/promises";
+import { spawn } from "child_process";
 import path from "path";
 import { randomUUID } from "crypto";
 import { prisma } from "@/lib/db";
-
-export const dynamic = "force-dynamic";
 import { transcribeAudio } from "@/lib/whisper";
 
+export const dynamic = "force-dynamic";
+
 const RECORDINGS_PATH = process.env.RECORDINGS_PATH ?? "/recordings";
+
+function convertToMp3(inputPath: string, outputPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ff = spawn("ffmpeg", [
+      "-i", inputPath,
+      "-vn", "-ar", "44100", "-ac", "2", "-b:a", "128k",
+      outputPath,
+    ], { stdio: ["ignore", "ignore", "ignore"] });
+    ff.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg exited with code ${code}`));
+    });
+    ff.on("error", reject);
+  });
+}
 
 export async function POST(req: NextRequest) {
   const form = await req.formData();
@@ -20,29 +36,35 @@ export async function POST(req: NextRequest) {
 
   const duration = Math.round(Number(durationRaw) || 0);
   const id = randomUUID();
-  const filename = `${id}.webm`;
-  const filePath = path.join(RECORDINGS_PATH, filename);
+  const webmPath = path.join(RECORDINGS_PATH, `${id}.webm`);
+  const mp3Path = path.join(RECORDINGS_PATH, `${id}.mp3`);
 
-  const buffer = Buffer.from(await audio.arrayBuffer());
-  await writeFile(filePath, buffer);
+  await writeFile(webmPath, Buffer.from(await audio.arrayBuffer()));
+  await convertToMp3(webmPath, mp3Path);
+  await unlink(webmPath);
 
   const recording = await prisma.recording.create({
-    data: { id, duration, filename, status: "PROCESSING" },
+    data: { id, duration, filename: `${id}.mp3`, status: "PROCESSING" },
   });
 
+  void runTranscription(id, mp3Path);
+
+  return NextResponse.json({ id: recording.id });
+}
+
+async function runTranscription(id: string, filePath: string) {
   try {
-    const transcript = await transcribeAudio(buffer, filename);
-    const updated = await prisma.recording.update({
+    const buffer = await readFile(filePath);
+    const transcript = await transcribeAudio(buffer, path.basename(filePath));
+    await prisma.recording.update({
       where: { id },
       data: { transcript, status: "DONE" },
     });
-    return NextResponse.json(updated);
   } catch (err) {
+    console.error(`Transcription failed for ${id}:`, err);
     await prisma.recording.update({
       where: { id },
       data: { status: "FAILED" },
     });
-    console.error("Transcription failed:", err);
-    return NextResponse.json(recording, { status: 206 });
   }
 }

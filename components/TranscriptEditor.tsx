@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 
 interface Props {
   recordingId: string;
@@ -11,6 +11,11 @@ export default function TranscriptEditor({ recordingId, initialText }: Props) {
   const [text, setText] = useState(initialText);
   const [saved, setSaved] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  // Sync incoming partial transcript updates while user hasn't made local edits
+  useEffect(() => {
+    if (saved) setText(initialText);
+  }, [initialText]);
 
   const save = useCallback(
     async (value: string) => {
@@ -61,13 +66,13 @@ export default function TranscriptEditor({ recordingId, initialText }: Props) {
         <div className="flex gap-2">
           <button
             onClick={copyToClipboard}
-            className="text-xs px-3 py-1.5 rounded-md border border-gray-200 hover:bg-gray-50 transition-colors"
+            className="text-xs px-3 py-1.5 rounded-md border border-emerald-200 text-emerald-600 hover:bg-emerald-50 transition-colors"
           >
             Copy
           </button>
           <button
             onClick={downloadTxt}
-            className="text-xs px-3 py-1.5 rounded-md border border-gray-200 hover:bg-gray-50 transition-colors"
+            className="text-xs px-3 py-1.5 rounded-md bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:from-emerald-700 hover:to-teal-700 transition-all shadow-sm shadow-emerald-200"
           >
             Download .txt
           </button>
@@ -80,7 +85,7 @@ export default function TranscriptEditor({ recordingId, initialText }: Props) {
         onBlur={handleBlur}
         rows={16}
         placeholder="Transcript will appear here…"
-        className="w-full rounded-xl border border-gray-200 p-4 text-sm leading-relaxed resize-none focus:outline-none focus:ring-2 focus:ring-gray-900 bg-white"
+        className="w-full rounded-xl border border-slate-200 p-4 text-sm leading-relaxed resize-none focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-transparent bg-white"
       />
     </div>
   );

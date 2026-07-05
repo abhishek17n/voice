@@ -17,10 +17,12 @@ services:
   whisper:
     build: ./whisper-service
     restart: unless-stopped
+    mem_limit: 10g
     environment:
-      WHISPER_MODEL: small
+      WHISPER_MODEL: medium
     volumes:
       - whisper_models:/root/.cache/whisper
+      - recordings:/recordings
 
   web:
     build: .
@@ -38,6 +40,8 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/letterly
       WHISPER_SERVICE_URL: http://whisper:8000
       RECORDINGS_PATH: /recordings
+      AUTH_PASSWORD: "SUC@17cess"
+      AUTH_SECRET: replace-with-a-random-secret
 
 volumes:
   pg_data:

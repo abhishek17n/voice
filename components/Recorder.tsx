@@ -3,38 +3,89 @@
 import { useRef, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 
-type RecorderState = "idle" | "recording" | "processing";
+const FLUSH_INTERVAL_MS = 30_000;
+
+type State = "idle" | "recording" | "stopping";
+
+function getSupportedMimeType(): string {
+  const types = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4",
+  ];
+  return types.find((t) => MediaRecorder.isTypeSupported(t)) ?? "";
+}
 
 export default function Recorder() {
-  const [state, setState] = useState<RecorderState>("idle");
+  const [state, setState] = useState<State>("idle");
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const uploadIdRef = useRef<string | null>(null);
+  const isFlushingRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const flushTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef<number>(0);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const mimeTypeRef = useRef<string>("");
   const router = useRouter();
 
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (flushTimerRef.current) clearInterval(flushTimerRef.current);
     };
   }, []);
 
   function formatTime(s: number) {
-    const m = Math.floor(s / 60).toString().padStart(2, "0");
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60).toString().padStart(2, "0");
     const sec = (s % 60).toString().padStart(2, "0");
-    return `${m}:${sec}`;
+    return h > 0 ? `${h}:${m}:${sec}` : `${m}:${sec}`;
+  }
+
+  async function flush() {
+    if (isFlushingRef.current || chunksRef.current.length === 0) return;
+    isFlushingRef.current = true;
+    const batch = chunksRef.current.splice(0);
+    try {
+      const form = new FormData();
+      form.append("chunk", new Blob(batch, { type: mimeTypeRef.current }));
+      const res = await fetch(`/api/upload/${uploadIdRef.current}`, {
+        method: "POST",
+        body: form,
+      });
+      if (!res.ok) throw new Error("chunk failed");
+    } catch {
+      chunksRef.current.unshift(...batch);
+    } finally {
+      isFlushingRef.current = false;
+    }
   }
 
   async function startRecording() {
     setError(null);
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mr = new MediaRecorder(stream, { mimeType: "audio/webm" });
-      mediaRecorderRef.current = mr;
+      const { uploadId } = await fetch("/api/upload", { method: "POST" }).then(
+        (r) => r.json()
+      );
+      uploadIdRef.current = uploadId;
       chunksRef.current = [];
+
+      // Prevent screen lock during recording
+      try {
+        wakeLockRef.current = await navigator.wakeLock.request("screen");
+      } catch {
+        // not supported or denied — non-critical
+      }
+
+      const mimeType = getSupportedMimeType();
+      mimeTypeRef.current = mimeType;
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      mediaRecorderRef.current = mr;
 
       mr.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
@@ -42,10 +93,35 @@ export default function Recorder() {
 
       mr.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        clearInterval(flushTimerRef.current!);
+        clearInterval(timerRef.current!);
+        wakeLockRef.current?.release();
+        wakeLockRef.current = null;
+
         const duration = Math.round((Date.now() - startTimeRef.current) / 1000);
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
-        setState("processing");
-        await upload(blob, duration);
+        setState("stopping");
+
+        while (isFlushingRef.current) {
+          await new Promise((r) => setTimeout(r, 50));
+        }
+        await flush();
+
+        try {
+          const res = await fetch(
+            `/api/upload/${uploadIdRef.current}/complete`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ duration }),
+            }
+          );
+          if (!res.ok) throw new Error("complete failed");
+          const { id } = await res.json();
+          router.push(`/transcript/${id}`);
+        } catch {
+          setError("Upload failed. Please try again.");
+          setState("idle");
+        }
       };
 
       startTimeRef.current = Date.now();
@@ -53,30 +129,14 @@ export default function Recorder() {
       setState("recording");
       setSeconds(0);
       timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000);
+      flushTimerRef.current = setInterval(flush, FLUSH_INTERVAL_MS);
     } catch {
       setError("Microphone access denied.");
     }
   }
 
   function stopRecording() {
-    if (timerRef.current) clearInterval(timerRef.current);
     mediaRecorderRef.current?.stop();
-  }
-
-  async function upload(blob: Blob, duration: number) {
-    const form = new FormData();
-    form.append("audio", blob, "recording.webm");
-    form.append("duration", String(duration));
-
-    try {
-      const res = await fetch("/api/transcribe", { method: "POST", body: form });
-      if (!res.ok) throw new Error("Upload failed");
-      const data = await res.json();
-      router.push(`/transcript/${data.id}`);
-    } catch {
-      setError("Transcription failed. Please try again.");
-      setState("idle");
-    }
   }
 
   return (
@@ -87,8 +147,8 @@ export default function Recorder() {
         </div>
       )}
 
-      {state === "processing" && (
-        <p className="text-gray-500 animate-pulse">Transcribing…</p>
+      {state === "stopping" && (
+        <p className="text-slate-500 text-sm animate-pulse">Finishing…</p>
       )}
 
       {state === "idle" && (
@@ -111,9 +171,9 @@ export default function Recorder() {
         </button>
       )}
 
-      {state === "processing" && (
-        <div className="w-20 h-20 rounded-full bg-gray-200 flex items-center justify-center">
-          <svg className="animate-spin h-8 w-8 text-gray-400" viewBox="0 0 24 24" fill="none">
+      {state === "stopping" && (
+        <div className="w-20 h-20 rounded-full bg-emerald-50 flex items-center justify-center">
+          <svg className="animate-spin h-8 w-8 text-emerald-400" viewBox="0 0 24 24" fill="none">
             <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
             <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
           </svg>

@@ -4,6 +4,8 @@ import { prisma } from "@/lib/db";
 import AudioPlayer from "@/components/AudioPlayer";
 import TranscriptEditor from "@/components/TranscriptEditor";
 import TitleEditor from "@/components/TitleEditor";
+import TranscriptPoller from "@/components/TranscriptPoller";
+import RetryButton from "@/components/RetryButton";
 
 export const dynamic = "force-dynamic";
 
@@ -25,47 +27,58 @@ export default async function TranscriptPage({
   if (!recording) notFound();
 
   return (
-    <main className="max-w-2xl mx-auto px-4 py-8">
-      <div className="flex items-center gap-4 mb-8">
-        <Link
-          href="/"
-          className="text-sm text-gray-400 hover:text-gray-700 transition-colors"
-        >
-          ← Back
-        </Link>
-      </div>
-
-      <div className="flex flex-col gap-6">
-        <div>
-          <TitleEditor
-            recordingId={recording.id}
-            initialTitle={recording.title}
-            fallback={new Date(recording.createdAt).toLocaleDateString(
-              undefined,
-              { month: "long", day: "numeric", year: "numeric" }
-            )}
-          />
-          <p className="text-sm text-gray-400 mt-1">{fmt(recording.duration)}</p>
+    <div className="min-h-screen flex flex-col">
+      <header className="bg-gradient-to-r from-emerald-600 via-green-600 to-teal-600 shadow-lg shadow-emerald-200">
+        <div className="max-w-2xl mx-auto px-4 py-5 flex items-center gap-4">
+          <Link
+            href="/"
+            className="text-emerald-200 hover:text-white transition-colors text-sm font-medium"
+          >
+            ← Back
+          </Link>
+          <span className="text-emerald-300 text-sm">{fmt(recording.duration)}</span>
         </div>
+      </header>
 
-        <AudioPlayer recordingId={recording.id} />
+      <main className="flex-1 max-w-2xl mx-auto w-full px-4 py-8">
+        <div className="flex flex-col gap-6">
+          <div className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5">
+            <TitleEditor
+              recordingId={recording.id}
+              initialTitle={recording.title}
+              fallback={new Date(recording.createdAt).toLocaleString(undefined, {
+                month: "long",
+                day: "numeric",
+                year: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              })}
+            />
+            <div className="mt-4 pt-4 border-t border-slate-100">
+              <AudioPlayer recordingId={recording.id} />
+            </div>
+          </div>
 
-        {recording.status === "PROCESSING" && (
-          <p className="text-sm text-amber-500 animate-pulse">
-            Transcription in progress…
-          </p>
-        )}
-        {recording.status === "FAILED" && (
-          <p className="text-sm text-red-400">
-            Transcription failed. You can still edit the transcript manually.
-          </p>
-        )}
+          {recording.status === "PROCESSING" && (
+            <>
+              <TranscriptPoller />
+              <p className="text-sm text-amber-500 animate-pulse px-1">
+                Transcription in progress… page will update automatically.
+              </p>
+            </>
+          )}
+          {recording.status === "FAILED" && (
+            <RetryButton recordingId={recording.id} />
+          )}
 
-        <TranscriptEditor
-          recordingId={recording.id}
-          initialText={recording.transcript ?? ""}
-        />
-      </div>
-    </main>
+          <div className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5">
+            <TranscriptEditor
+              recordingId={recording.id}
+              initialText={recording.transcript ?? ""}
+            />
+          </div>
+        </div>
+      </main>
+    </div>
   );
 }
