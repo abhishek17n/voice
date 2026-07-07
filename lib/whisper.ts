@@ -53,25 +53,3 @@ export async function transcribeByPath(filePath: string, modelName?: string): Pr
   const data = await res.json();
   return data.text as string;
 }
-
-export async function transcribeAudio(
-  audioBuffer: Buffer,
-  filename: string,
-  modelName?: string
-): Promise<string> {
-  const form = new FormData();
-  form.append("file", new Blob([new Uint8Array(audioBuffer)]), filename);
-
-  const url = new URL(`${WHISPER_URL}/transcribe`);
-  if (modelName) url.searchParams.set("model", modelName);
-
-  const res = await fetch(url.toString(), { method: "POST", body: form });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`Whisper service error ${res.status}: ${text}`);
-  }
-
-  const data = await res.json();
-  return data.text as string;
-}

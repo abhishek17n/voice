@@ -28,7 +28,7 @@ export async function POST(
   req: NextRequest,
   { params }: { params: { uploadId: string } }
 ) {
-  const { duration } = await req.json() as { duration: number };
+  const { duration, title } = await req.json() as { duration: number; title?: string };
   const id = params.uploadId;
   const tmpPath = path.join(RECORDINGS_PATH, `${id}.tmp`);
   const mp3Path = path.join(RECORDINGS_PATH, `${id}.mp3`);
@@ -37,7 +37,7 @@ export async function POST(
   await convertToMp3(tmpPath, mp3Path);
 
   const recording = await prisma.recording.create({
-    data: { id, duration, filename: `${id}.mp3`, status: "PROCESSING" },
+    data: { id, duration, filename: `${id}.mp3`, status: "PROCESSING", ...(title ? { title } : {}) },
   });
 
   void transcribeRecording(id, tmpPath, duration).finally(() => unlink(tmpPath).catch(() => {}));

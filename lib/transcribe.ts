@@ -2,7 +2,7 @@ import path from "path";
 import { mkdir, rm } from "fs/promises";
 import { prisma } from "@/lib/db";
 import { transcribeByPathStreaming } from "@/lib/whisper";
-import { splitIntoChunks, CHUNK_SECONDS } from "@/lib/audio";
+import { splitIntoChunks, CHUNK_SECONDS, getDuration } from "@/lib/audio";
 
 const RECORDINGS_PATH = process.env.RECORDINGS_PATH ?? "/recordings";
 
@@ -28,7 +28,14 @@ export async function transcribeRecording(id: string, filePath: string, duration
       }
     }
 
-    if (duration > CHUNK_SECONDS) {
+    let realDuration = duration;
+    try {
+      realDuration = await getDuration(filePath);
+    } catch (err) {
+      console.error(`ffprobe duration check failed for ${id}, falling back to reported duration:`, err);
+    }
+
+    if (realDuration > CHUNK_SECONDS) {
       const chunkDir = path.join(RECORDINGS_PATH, ".chunks", id);
       await mkdir(chunkDir, { recursive: true });
       try {

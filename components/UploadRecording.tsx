@@ -3,6 +3,25 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
+const CHUNK_BYTES = 5 * 1024 * 1024;
+
+function readDuration(file: File): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const audio = new Audio();
+    audio.preload = "metadata";
+    audio.onloadedmetadata = () => {
+      URL.revokeObjectURL(url);
+      resolve(Math.round(audio.duration) || 0);
+    };
+    audio.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Could not read audio duration"));
+    };
+    audio.src = url;
+  });
+}
+
 export default function UploadRecording() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -14,14 +33,36 @@ export default function UploadRecording() {
     e.target.value = "";
     if (!file) return;
 
+    if (!file.name.toLowerCase().endsWith(".mp3")) {
+      setError("Only MP3 files are supported");
+      return;
+    }
+
     setError(null);
     setUploading(true);
     try {
-      const form = new FormData();
-      form.append("file", file);
-      const res = await fetch("/api/recordings/upload", {
+      const duration = await readDuration(file);
+      const title = file.name.replace(/\.mp3$/i, "");
+
+      const { uploadId } = await fetch("/api/upload", { method: "POST" }).then(
+        (r) => r.json()
+      );
+
+      for (let offset = 0; offset < file.size; offset += CHUNK_BYTES) {
+        const chunk = file.slice(offset, offset + CHUNK_BYTES);
+        const form = new FormData();
+        form.append("chunk", chunk);
+        const res = await fetch(`/api/upload/${uploadId}`, {
+          method: "POST",
+          body: form,
+        });
+        if (!res.ok) throw new Error("Upload failed");
+      }
+
+      const res = await fetch(`/api/upload/${uploadId}/complete`, {
         method: "POST",
-        body: form,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ duration, title }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

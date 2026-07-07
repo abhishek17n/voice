@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readFile } from "fs/promises";
+import { stat } from "fs/promises";
 import path from "path";
-import { existsSync } from "fs";
 import { prisma } from "@/lib/db";
+import { streamFile } from "@/lib/audio";
 
 export const dynamic = "force-dynamic";
 
@@ -21,18 +21,21 @@ export async function GET(
   }
 
   const filePath = path.join(RECORDINGS_PATH, recording.filename);
-  if (!existsSync(filePath)) {
+
+  let fileSize: number;
+  try {
+    fileSize = (await stat(filePath)).size;
+  } catch {
     return NextResponse.json({ error: "Audio file missing" }, { status: 404 });
   }
 
   const name = recording.title || recording.createdAt.toISOString().slice(0, 10);
-  const buffer = await readFile(filePath);
 
-  return new NextResponse(new Uint8Array(buffer), {
+  return new NextResponse(streamFile(filePath), {
     headers: {
       "Content-Type": "audio/mpeg",
       "Content-Disposition": `attachment; filename="${name}.mp3"`,
-      "Content-Length": String(buffer.length),
+      "Content-Length": String(fileSize),
     },
   });
 }

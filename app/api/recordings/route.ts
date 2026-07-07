@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -6,32 +7,15 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const q = new URL(req.url).searchParams.get("q")?.trim() ?? "";
 
-  const where = q
-    ? {
-        OR: [
-          { title: { contains: q, mode: "insensitive" as const } },
-          { transcript: { contains: q, mode: "insensitive" as const } },
-        ],
-      }
-    : {};
+  const rows = await prisma.$queryRaw<
+    { id: string; title: string; duration: number; status: string; createdAt: Date; transcript: string | null }[]
+  >(Prisma.sql`
+    SELECT id, title, duration, status, "createdAt", LEFT(transcript, 200) AS transcript
+    FROM "Recording"
+    ${q ? Prisma.sql`WHERE title ILIKE ${"%" + q + "%"} OR transcript ILIKE ${"%" + q + "%"}` : Prisma.empty}
+    ORDER BY "createdAt" DESC
+    LIMIT 200
+  `);
 
-  const rows = await prisma.recording.findMany({
-    where,
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      title: true,
-      duration: true,
-      status: true,
-      createdAt: true,
-      transcript: true,
-    },
-  });
-
-  const recordings = rows.map((r) => ({
-    ...r,
-    transcript: r.transcript ? r.transcript.slice(0, 200) : null,
-  }));
-
-  return NextResponse.json(recordings);
+  return NextResponse.json(rows);
 }

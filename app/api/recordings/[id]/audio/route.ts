@@ -1,26 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { stat } from "fs/promises";
-import { createReadStream } from "fs";
 import path from "path";
 import { prisma } from "@/lib/db";
+import { streamFile } from "@/lib/audio";
 
 export const dynamic = "force-dynamic";
 
 const RECORDINGS_PATH = process.env.RECORDINGS_PATH ?? "/recordings";
-
-function streamFile(filePath: string, start?: number, end?: number): ReadableStream {
-  const nodeStream = createReadStream(filePath, start !== undefined ? { start, end } : undefined);
-  return new ReadableStream({
-    start(controller) {
-      nodeStream.on("data", (chunk) => controller.enqueue(chunk));
-      nodeStream.on("end", () => controller.close());
-      nodeStream.on("error", (err) => controller.error(err));
-    },
-    cancel() {
-      nodeStream.destroy();
-    },
-  });
-}
 
 export async function GET(
   req: NextRequest,
