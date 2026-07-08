@@ -46,3 +46,6 @@ prisma/*.db-journal
 
 # recordings (local dev)
 /recordings
+
+# persistent app data (bind-mounted postgres + recordings, survives container removal)
+/data

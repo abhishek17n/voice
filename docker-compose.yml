@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
     volumes:
-      - pg_data:/var/lib/postgresql/data
+      - ./data/postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s
@@ -22,8 +22,8 @@ services:
     environment:
       WHISPER_MODEL: medium
     volumes:
-      - whisper_models:/root/.cache/whisper
-      - recordings:/recordings
+      - ./data/whisper_models:/root/.cache/huggingface
+      - ./data/recordings:/recordings
 
   web:
     build: .
@@ -37,15 +37,10 @@ services:
       whisper:
         condition: service_started
     volumes:
-      - recordings:/recordings
+      - ./data/recordings:/recordings
     environment:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/letterly
       WHISPER_SERVICE_URL: http://whisper:8000
       RECORDINGS_PATH: /recordings
       AUTH_PASSWORD: "SUC@17cess"
       AUTH_SECRET: replace-with-a-random-secret
-
-volumes:
-  pg_data:
-  recordings:
-  whisper_models:
