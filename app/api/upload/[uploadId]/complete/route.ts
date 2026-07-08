@@ -33,14 +33,22 @@ export async function POST(
   const tmpPath = path.join(RECORDINGS_PATH, `${id}.tmp`);
   const mp3Path = path.join(RECORDINGS_PATH, `${id}.mp3`);
 
-  // ffmpeg detects format from magic bytes — works for webm, mp4, any input
-  await convertToMp3(tmpPath, mp3Path);
-
   const recording = await prisma.recording.create({
     data: { id, duration, filename: `${id}.mp3`, status: "PROCESSING", ...(title ? { title } : {}) },
   });
 
-  void transcribeRecording(id, tmpPath, duration).finally(() => unlink(tmpPath).catch(() => {}));
+  void (async () => {
+    try {
+      // ffmpeg detects format from magic bytes — works for webm, mp4, any input
+      await convertToMp3(tmpPath, mp3Path);
+      await transcribeRecording(id, tmpPath, duration);
+    } catch (err) {
+      console.error(`MP3 conversion failed for ${id}:`, err);
+      await prisma.recording.update({ where: { id }, data: { status: "FAILED" } });
+    } finally {
+      await unlink(tmpPath).catch(() => {});
+    }
+  })();
 
   return NextResponse.json({ id: recording.id });
 }
