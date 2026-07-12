@@ -50,3 +50,6 @@ prisma/*.db-journal
 
 # persistent app data (bind-mounted postgres + recordings, survives container removal)
 /data
+
+# local backups (scripts/backup.sh output)
+/backups
