@@ -42,5 +42,5 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/letterly
       WHISPER_SERVICE_URL: http://whisper:8000
       RECORDINGS_PATH: /recordings
-      AUTH_PASSWORD: "SUC@17cess"
-      AUTH_SECRET: replace-with-a-random-secret
+      AUTH_PASSWORD: ${AUTH_PASSWORD}
+      AUTH_SECRET: ${AUTH_SECRET}
