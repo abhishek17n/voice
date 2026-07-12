@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { unlink } from "fs/promises";
 import { spawn } from "child_process";
 import path from "path";
-import { prisma } from "@/lib/db";
+import { prisma, updateRecordingIfExists } from "@/lib/db";
 import { transcribeRecording } from "@/lib/transcribe";
 
 export const dynamic = "force-dynamic";
@@ -33,8 +33,10 @@ export async function POST(
   const tmpPath = path.join(RECORDINGS_PATH, `${id}.tmp`);
   const mp3Path = path.join(RECORDINGS_PATH, `${id}.mp3`);
 
-  const recording = await prisma.recording.create({
-    data: { id, duration, filename: `${id}.mp3`, status: "PROCESSING", ...(title ? { title } : {}) },
+  const recording = await prisma.recording.upsert({
+    where: { id },
+    create: { id, duration, filename: `${id}.mp3`, status: "PROCESSING", ...(title ? { title } : {}) },
+    update: { duration, status: "PROCESSING", ...(title ? { title } : {}) },
   });
 
   void (async () => {
@@ -44,7 +46,7 @@ export async function POST(
       await transcribeRecording(id, tmpPath, duration);
     } catch (err) {
       console.error(`MP3 conversion failed for ${id}:`, err);
-      await prisma.recording.update({ where: { id }, data: { status: "FAILED" } });
+      await updateRecordingIfExists(id, { status: "FAILED" });
     } finally {
       await unlink(tmpPath).catch(() => {});
     }

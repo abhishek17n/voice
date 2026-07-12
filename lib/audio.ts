@@ -56,6 +56,28 @@ function runSegmentSplit(filePath: string, outDir: string): Promise<void> {
   });
 }
 
+export function extractSegment(
+  filePath: string,
+  outPath: string,
+  startSec: number,
+  durationSec: number
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ff = spawn("ffmpeg", [
+      "-ss", String(startSec),
+      "-t", String(durationSec),
+      "-i", filePath,
+      "-vn", "-ar", "44100", "-ac", "2", "-b:a", "128k",
+      outPath,
+    ], { stdio: ["ignore", "ignore", "ignore"] });
+    ff.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg segment extract exited with code ${code}`));
+    });
+    ff.on("error", reject);
+  });
+}
+
 export async function splitIntoChunks(filePath: string, outDir: string): Promise<string[]> {
   await runSegmentSplit(filePath, outDir);
 

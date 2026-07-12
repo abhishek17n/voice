@@ -38,11 +38,11 @@ export async function* transcribeByPathStreaming(
   }
 }
 
-export async function transcribeByPath(filePath: string, modelName?: string): Promise<string> {
+export async function transcribeByPath(filePath: string, modelName?: string, language?: string): Promise<string> {
   const res = await fetch(`${WHISPER_URL}/transcribe-path`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file_path: filePath, model_name: modelName ?? null }),
+    body: JSON.stringify({ file_path: filePath, model_name: modelName ?? null, language: language ?? null }),
   });
 
   if (!res.ok) {

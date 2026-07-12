@@ -17,12 +17,9 @@ export default function RecordPage() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-2xl mx-auto w-full px-4 flex flex-col items-center justify-center">
-        <div className="bg-white rounded-3xl shadow-xl shadow-emerald-100 border border-emerald-50 p-12 flex flex-col items-center gap-6 w-full max-w-sm">
-          <p className="text-slate-400 text-sm">Tap to start recording</p>
-          <Recorder />
-          <UploadRecording />
-        </div>
+      <main className="flex-1 w-full px-4 py-10 flex flex-col items-center gap-6">
+        <Recorder />
+        <UploadRecording />
       </main>
     </div>
   );

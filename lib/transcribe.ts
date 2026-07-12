@@ -1,6 +1,6 @@
 import path from "path";
 import { mkdir, rm } from "fs/promises";
-import { prisma } from "@/lib/db";
+import { prisma, updateRecordingIfExists } from "@/lib/db";
 import { transcribeByPathStreaming } from "@/lib/whisper";
 import { splitIntoChunks, CHUNK_SECONDS, getDuration } from "@/lib/audio";
 
@@ -23,7 +23,7 @@ export async function transcribeRecording(id: string, filePath: string, duration
         transcript += (transcript ? " " : "") + segment;
         count++;
         if (count % 10 === 0) {
-          await prisma.recording.update({ where: { id }, data: { transcript } });
+          await updateRecordingIfExists(id, { transcript });
         }
       }
     }
@@ -50,9 +50,9 @@ export async function transcribeRecording(id: string, filePath: string, duration
       await appendSegments(filePath);
     }
 
-    await prisma.recording.update({ where: { id }, data: { transcript, status: "DONE" } });
+    await updateRecordingIfExists(id, { transcript, status: "DONE" });
   } catch (err) {
     console.error(`Transcription failed for ${id}:`, err);
-    await prisma.recording.update({ where: { id }, data: { status: "FAILED" } });
+    await updateRecordingIfExists(id, { status: "FAILED" });
   }
 }
