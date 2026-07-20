@@ -5,9 +5,14 @@ import { useState, useCallback, useEffect } from "react";
 interface Props {
   recordingId: string;
   initialText: string;
+  fillHeight?: boolean;
 }
 
-export default function TranscriptEditor({ recordingId, initialText }: Props) {
+export default function TranscriptEditor({
+  recordingId,
+  initialText,
+  fillHeight = false,
+}: Props) {
   const [text, setText] = useState(initialText);
   const [saved, setSaved] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -58,8 +63,8 @@ export default function TranscriptEditor({ recordingId, initialText }: Props) {
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between">
+    <div className={`flex flex-col gap-3 ${fillHeight ? "h-full min-h-0" : ""}`}>
+      <div className="flex items-center justify-between shrink-0">
         <span className="text-xs text-gray-400">
           {saving ? "Saving…" : saved ? "Saved" : "Unsaved changes"}
         </span>
@@ -83,9 +88,13 @@ export default function TranscriptEditor({ recordingId, initialText }: Props) {
         value={text}
         onChange={handleChange}
         onBlur={handleBlur}
-        rows={16}
+        rows={fillHeight ? undefined : 16}
         placeholder="Transcript will appear here…"
-        className="w-full rounded-xl border border-slate-200 p-4 text-sm leading-relaxed resize-none focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-transparent bg-white"
+        className={`w-full rounded-xl border border-slate-200 p-4 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-transparent bg-white ${
+          fillHeight
+            ? "flex-1 min-h-[20rem] resize-none"
+            : "resize-none"
+        }`}
       />
     </div>
   );

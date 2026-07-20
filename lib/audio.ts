@@ -37,6 +37,23 @@ export function getDuration(filePath: string): Promise<number> {
   });
 }
 
+/** Convert any ffmpeg-readable audio to mp3 for playback storage. */
+export function convertToMp3(inputPath: string, outputPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const ff = spawn("ffmpeg", [
+      "-y",
+      "-i", inputPath,
+      "-vn", "-ar", "44100", "-ac", "2", "-b:a", "128k",
+      outputPath,
+    ], { stdio: ["ignore", "ignore", "ignore"] });
+    ff.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`ffmpeg convert exited with code ${code}`));
+    });
+    ff.on("error", reject);
+  });
+}
+
 function runSegmentSplit(filePath: string, outDir: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const pattern = path.join(outDir, "chunk-%05d.mp3");

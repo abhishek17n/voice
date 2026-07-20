@@ -45,16 +45,24 @@ async def health():
     return {"status": "ok", "model": _model_name}
 
 
+def resolve_beam_size(beam_size: int | None) -> int:
+    if beam_size is None or beam_size < 1:
+        return 5
+    return min(beam_size, 10)
+
+
 class PathRequest(BaseModel):
     file_path: str
     model_name: str | None = None
     language: str | None = None
+    beam_size: int | None = None
 
 
 @app.post("/transcribe-stream")
 async def transcribe_stream(req: PathRequest):
     active = await get_model(req.model_name or _model_name)
     language = resolve_language(req.language)
+    beam_size = resolve_beam_size(req.beam_size)
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue()
 
@@ -62,7 +70,7 @@ async def transcribe_stream(req: PathRequest):
         try:
             segments, _ = active.transcribe(
                 req.file_path,
-                beam_size=5,
+                beam_size=beam_size,
                 vad_filter=True,
                 language=language,
             )
@@ -91,9 +99,10 @@ async def transcribe_stream(req: PathRequest):
 async def transcribe_path(req: PathRequest):
     active = await get_model(req.model_name or _model_name)
     language = resolve_language(req.language)
+    beam_size = resolve_beam_size(req.beam_size)
     segments, info = active.transcribe(
         req.file_path,
-        beam_size=5,
+        beam_size=beam_size,
         vad_filter=True,
         language=language,
     )
@@ -106,9 +115,11 @@ async def transcribe(
     file: UploadFile,
     model: str = Query(default=None),
     language: str = Query(default=None),
+    beam_size: int = Query(default=None),
 ):
     active = await get_model(model or _model_name)
     lang = resolve_language(language)
+    bs = resolve_beam_size(beam_size)
     suffix = os.path.splitext(file.filename or "audio.mp3")[1] or ".mp3"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         shutil.copyfileobj(file.file, tmp)
@@ -116,7 +127,7 @@ async def transcribe(
     try:
         segments, info = active.transcribe(
             tmp_path,
-            beam_size=5,
+            beam_size=bs,
             vad_filter=True,
             language=lang,
         )

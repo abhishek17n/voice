@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import path from "path";
 import { prisma } from "@/lib/db";
-import { transcribeRecording } from "@/lib/transcribe";
 
 export const dynamic = "force-dynamic";
 
-const RECORDINGS_PATH = process.env.RECORDINGS_PATH ?? "/recordings";
-
+/**
+ * Re-queue transcription on the server-side worker.
+ * Safe if the browser closes immediately after.
+ */
 export async function POST(
   _req: NextRequest,
   { params }: { params: { id: string } }
@@ -14,10 +14,14 @@ export async function POST(
   const recording = await prisma.recording.findUnique({ where: { id: params.id } });
   if (!recording) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  await prisma.recording.update({ where: { id: recording.id }, data: { status: "PROCESSING" } });
+  if (recording.status === "QUEUED" || recording.status === "PROCESSING") {
+    return NextResponse.json({ ok: true, status: recording.status });
+  }
 
-  const filePath = path.join(RECORDINGS_PATH, recording.filename);
-  void transcribeRecording(recording.id, filePath, recording.duration);
+  await prisma.recording.update({
+    where: { id: recording.id },
+    data: { status: "QUEUED" },
+  });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, status: "QUEUED" });
 }

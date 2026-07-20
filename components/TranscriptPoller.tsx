@@ -7,7 +7,7 @@ export default function TranscriptPoller() {
   const router = useRouter();
 
   useEffect(() => {
-    const interval = setInterval(() => router.refresh(), 10_000);
+    const interval = setInterval(() => router.refresh(), 2_000);
     return () => clearInterval(interval);
   }, [router]);
 

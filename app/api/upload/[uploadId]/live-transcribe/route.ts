@@ -32,16 +32,18 @@ export async function POST(
 
   try {
     const settings = await prisma.setting.findMany({
-      where: { key: { in: ["whisper_model", "whisper_language"] } },
+      where: { key: { in: ["whisper_model", "whisper_language", "whisper_beam_size"] } },
     });
     const map = Object.fromEntries(settings.map((s) => [s.key, s.value]));
     const modelName = map.whisper_model ?? "medium";
     const language = map.whisper_language ?? "en";
+    const beamParsed = parseInt(map.whisper_beam_size ?? "5", 10);
+    const beamSize = Number.isFinite(beamParsed) && beamParsed >= 1 ? Math.min(beamParsed, 10) : 5;
 
     await mkdir(liveDir, { recursive: true });
     await extractSegment(tmpPath, segmentPath, from, to - from);
 
-    const text = (await transcribeByPath(segmentPath, modelName, language)).trim();
+    const text = (await transcribeByPath(segmentPath, { modelName, language, beamSize })).trim();
 
     if (text) {
       const current = await prisma.recording.findUnique({ where: { id }, select: { transcript: true } });

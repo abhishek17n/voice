@@ -23,7 +23,7 @@ export async function PATCH(
   { params }: { params: { id: string } }
 ) {
   const body = await req.json();
-  const allowed = ["title", "transcript"] as const;
+  const allowed = ["title", "transcript", "studyNotes"] as const;
   const data: Record<string, string> = {};
   for (const key of allowed) {
     if (key in body) data[key] = String(body[key]);

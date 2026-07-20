@@ -78,6 +78,9 @@ function RecordingCard({
               </p>
               <p className="text-xs text-gray-400 mt-0.5">
                 {fmt(r.duration)} · {fmtDate(r.createdAt)} at {fmtTime(r.createdAt)}
+                {r.status === "QUEUED" && (
+                  <span className="ml-2 text-amber-500">Queued…</span>
+                )}
                 {r.status === "PROCESSING" && (
                   <span className="ml-2 text-amber-500">Transcribing…</span>
                 )}

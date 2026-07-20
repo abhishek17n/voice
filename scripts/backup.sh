@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Backs up the Letterly Postgres database and the recordings directory
+# Backs up the Voice Postgres database and the recordings directory
 # (mp3s + transcripts live in different places: transcripts are DB rows,
 # audio is on disk under data/recordings — this backs up both).
 #
@@ -27,11 +27,11 @@ fi
 
 mkdir -p "$DEST"
 
-echo "==> Dumping database to $DEST/letterly-db.sql"
-docker compose exec -T postgres pg_dump -U postgres letterly > "$DEST/letterly-db.sql"
+echo "==> Dumping database to $DEST/voice-db.sql"
+docker compose exec -T postgres pg_dump -U postgres voice > "$DEST/voice-db.sql"
 
-echo "==> Archiving recordings to $DEST/letterly-recordings.tar.gz"
-tar czf "$DEST/letterly-recordings.tar.gz" \
+echo "==> Archiving recordings to $DEST/voice-recordings.tar.gz"
+tar czf "$DEST/voice-recordings.tar.gz" \
   -C "$REPO_ROOT/data" \
   --exclude="recordings/.chunks" \
   --exclude="recordings/.live" \

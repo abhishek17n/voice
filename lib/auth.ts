@@ -24,4 +24,4 @@ export async function computeSessionToken(): Promise<string> {
   return toHex(sig);
 }
 
-export const SESSION_COOKIE = "letterly_session";
+export const SESSION_COOKIE = "voice_session";

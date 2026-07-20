@@ -8,11 +8,16 @@ export const dynamic = "force-dynamic";
 
 export default async function Home() {
   const settingsRows = await prisma.setting.findMany({
-    where: { key: { in: ["whisper_model", "whisper_language"] } },
+    where: {
+      key: {
+        in: ["whisper_model", "whisper_language", "whisper_beam_size"],
+      },
+    },
   });
   const settingsMap = Object.fromEntries(settingsRows.map((s) => [s.key, s.value]));
   const currentModel = settingsMap.whisper_model ?? "medium";
   const currentLanguage = settingsMap.whisper_language ?? "en";
+  const currentBeamSize = settingsMap.whisper_beam_size ?? "5";
 
   const rows = await prisma.recording.findMany({
     orderBy: { createdAt: "desc" },
@@ -42,7 +47,7 @@ export default async function Home() {
                 <circle cx="12" cy="12" r="6" />
               </svg>
             </div>
-            <h1 className="text-xl font-bold text-white tracking-tight">Letterly</h1>
+            <h1 className="text-xl font-bold text-white tracking-tight">Voice</h1>
           </div>
           <div className="flex items-center gap-2">
             <Link
@@ -52,7 +57,11 @@ export default async function Home() {
               <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
               Record
             </Link>
-            <SettingsPanel initialModel={currentModel} initialLanguage={currentLanguage} />
+            <SettingsPanel
+              initialModel={currentModel}
+              initialLanguage={currentLanguage}
+              initialBeamSize={currentBeamSize}
+            />
             <LogoutButton />
           </div>
         </div>

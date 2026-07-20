@@ -1,14 +1,28 @@
 const WHISPER_URL = process.env.WHISPER_SERVICE_URL ?? "http://localhost:8000";
 
+export type TranscribeOptions = {
+  modelName?: string;
+  language?: string;
+  beamSize?: number;
+};
+
+function bodyFor(filePath: string, opts: TranscribeOptions) {
+  return JSON.stringify({
+    file_path: filePath,
+    model_name: opts.modelName ?? null,
+    language: opts.language ?? null,
+    beam_size: opts.beamSize ?? null,
+  });
+}
+
 export async function* transcribeByPathStreaming(
   filePath: string,
-  modelName?: string,
-  language?: string,
+  opts: TranscribeOptions = {},
 ): AsyncGenerator<string> {
   const res = await fetch(`${WHISPER_URL}/transcribe-stream`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file_path: filePath, model_name: modelName ?? null, language: language ?? null }),
+    body: bodyFor(filePath, opts),
   });
 
   if (!res.ok || !res.body) throw new Error(`Whisper error ${res.status}`);
@@ -38,11 +52,14 @@ export async function* transcribeByPathStreaming(
   }
 }
 
-export async function transcribeByPath(filePath: string, modelName?: string, language?: string): Promise<string> {
+export async function transcribeByPath(
+  filePath: string,
+  opts: TranscribeOptions = {},
+): Promise<string> {
   const res = await fetch(`${WHISPER_URL}/transcribe-path`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ file_path: filePath, model_name: modelName ?? null, language: language ?? null }),
+    body: bodyFor(filePath, opts),
   });
 
   if (!res.ok) {

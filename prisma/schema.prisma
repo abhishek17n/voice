@@ -18,6 +18,7 @@ model Recording {
   duration   Int
   filename   String
   transcript String?
+  studyNotes String?
   status     String   @default("PENDING")
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt

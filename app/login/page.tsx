@@ -38,7 +38,7 @@ export default function LoginPage() {
                 <circle cx="12" cy="12" r="6" />
               </svg>
             </div>
-            <h1 className="text-2xl font-bold text-white">Letterly</h1>
+            <h1 className="text-2xl font-bold text-white">Voice</h1>
             <p className="text-emerald-200 text-sm mt-1">Voice recording & transcription</p>
           </div>
 
