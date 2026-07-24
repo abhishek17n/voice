@@ -53,3 +53,7 @@ prisma/*.db-journal
 
 # local backups (scripts/backup.sh output)
 /backups
+
+# GCP service account keys
+secrets/
+*.json.key

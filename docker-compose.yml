@@ -25,7 +25,7 @@ services:
       - ./data/whisper_models:/root/.cache/huggingface
       - ./data/recordings:/recordings
 
-  # Next.js web app + transcription worker, one container.
+  # Next.js web app + transcription worker + gcloud (for private Cloud Run Ollama).
   app:
     build: .
     restart: unless-stopped
@@ -39,6 +39,8 @@ services:
         condition: service_started
     volumes:
       - ./data/recordings:/recordings
+      # Host gcloud login (systemtraderjk3@gmail.com); entrypoint copies to writable /tmp.
+      - ${HOME}/.config/gcloud:/gcloud-config:ro
     environment:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/voice
       WHISPER_SERVICE_URL: http://whisper:8000
@@ -46,3 +48,12 @@ services:
       AUTH_PASSWORD: ${AUTH_PASSWORD}
       AUTH_SECRET: ${AUTH_SECRET}
       TRANSCRIPTION_WORKER_POLL_MS: ${TRANSCRIPTION_WORKER_POLL_MS:-3000}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
+      OLLAMA_CLOUD_URL: ${OLLAMA_CLOUD_URL:-https://ollama.com}
+      OLLAMA_CLOUD_MODEL: ${OLLAMA_CLOUD_MODEL:-gpt-oss:20b}
+      OLLAMA_GCP_URL: ${OLLAMA_GCP_URL:-}
+      OLLAMA_GCP_API_KEY: ${OLLAMA_GCP_API_KEY:-}
+      OLLAMA_GCP_MODEL: ${OLLAMA_GCP_MODEL:-gemma3:4b}
+      GCLOUD_CONFIG_RO: /gcloud-config
+      CLOUDSDK_CONFIG: /tmp/gcloud-config
+      CLOUDSDK_CORE_DISABLE_PROMPTS: "1"

@@ -2,8 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import AudioPlayer from "@/components/AudioPlayer";
-import TranscriptEditor from "@/components/TranscriptEditor";
-import StudyNotesEditor from "@/components/StudyNotesEditor";
+import NotesTabs from "@/components/NotesTabs";
 import TitleEditor from "@/components/TitleEditor";
 import TranscriptPoller from "@/components/TranscriptPoller";
 import RetryButton from "@/components/RetryButton";
@@ -93,28 +92,11 @@ export default async function TranscriptPage({
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 flex-1 min-h-0">
-          <section className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col min-h-[50vh] lg:min-h-0 overflow-hidden">
-            <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">Transcript</p>
-            <div className="flex-1 min-h-0 flex flex-col">
-              <TranscriptEditor
-                recordingId={recording.id}
-                initialText={recording.transcript ?? ""}
-                fillHeight
-              />
-            </div>
-          </section>
-          <section className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col min-h-[50vh] lg:min-h-0 overflow-hidden">
-            <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">Study notes</p>
-            <div className="flex-1 min-h-0 flex flex-col">
-              <StudyNotesEditor
-                recordingId={recording.id}
-                initialHtml={recording.studyNotes ?? ""}
-                fillHeight
-              />
-            </div>
-          </section>
-        </div>
+        <NotesTabs
+          recordingId={recording.id}
+          transcript={recording.transcript ?? ""}
+          studyNotes={recording.studyNotes ?? ""}
+        />
       </main>
     </div>
   );

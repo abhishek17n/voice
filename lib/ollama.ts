@@ -1,0 +1,336 @@
+import { execFile } from "child_process";
+import { promisify } from "util";
+import { chunkTranscriptSlidingWindow } from "@/lib/chunk-transcript";
+import {
+  applyPromptTemplate,
+  assembleStudyNotesDocument,
+  type StudyNotesPrompts,
+  DEFAULT_STUDY_NOTES_PROMPTS,
+} from "@/lib/study-notes-prompts";
+
+const execFileAsync = promisify(execFile);
+
+export type OllamaProvider = "cloud" | "gcp";
+
+export interface OllamaConfig {
+  baseUrl: string;
+  /** Explicit bearer token (Cloud API key or pre-minted identity token). */
+  apiKey?: string;
+  model: string;
+  /** When true, mint a Cloud Run identity token via `gcloud auth print-identity-token`. */
+  useGcloudIdentity?: boolean;
+}
+
+/** Cached gcloud identity token. Refresh before ~1h expiry. */
+let cachedIdentityToken: { token: string; expiresAt: number } | null = null;
+
+export function resolveOllamaConfig(provider: OllamaProvider): OllamaConfig {
+  if (provider === "cloud") {
+    const apiKey = process.env.OLLAMA_API_KEY?.trim();
+    if (!apiKey) {
+      throw new OllamaConfigError(
+        "Ollama Cloud is not configured. Set OLLAMA_API_KEY."
+      );
+    }
+    return {
+      baseUrl: (process.env.OLLAMA_CLOUD_URL ?? "https://ollama.com").replace(
+        /\/$/,
+        ""
+      ),
+      apiKey,
+      model: process.env.OLLAMA_CLOUD_MODEL?.trim() || "gpt-oss:20b",
+    };
+  }
+
+  const baseUrl = process.env.OLLAMA_GCP_URL?.trim().replace(/\/$/, "");
+  if (!baseUrl) {
+    throw new OllamaConfigError(
+      "Ollama GCP is not configured. Set OLLAMA_GCP_URL to your Cloud Run (or other) Ollama endpoint."
+    );
+  }
+
+  const apiKey = process.env.OLLAMA_GCP_API_KEY?.trim() || undefined;
+
+  // Private Cloud Run needs a Google identity token.
+  // Prefer explicit key; otherwise use gcloud in the app container / host.
+  return {
+    baseUrl,
+    apiKey,
+    useGcloudIdentity: !apiKey,
+    model: process.env.OLLAMA_GCP_MODEL?.trim() || "gemma3:4b",
+  };
+}
+
+export class OllamaConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OllamaConfigError";
+  }
+}
+
+export class OllamaRequestError extends Error {
+  status: number;
+  constructor(message: string, status = 502) {
+    super(message);
+    this.name = "OllamaRequestError";
+    this.status = status;
+  }
+}
+
+interface ChatResponse {
+  message?: { content?: string };
+  error?: string;
+}
+
+async function getGcloudIdentityToken(): Promise<string> {
+  const { stdout } = await execFileAsync(
+    "gcloud",
+    ["auth", "print-identity-token"],
+    {
+      timeout: 30_000,
+      maxBuffer: 1024 * 1024,
+      env: process.env,
+    }
+  );
+  const token = stdout.trim();
+  if (!token) throw new Error("empty token from gcloud");
+  return token;
+}
+
+/**
+ * Resolve a bearer token for private Cloud Run Ollama via gcloud in-process.
+ * Uses host credentials mounted into the app container (see docker-compose).
+ */
+async function getGcpIdentityToken(): Promise<string> {
+  const now = Date.now();
+  if (cachedIdentityToken && cachedIdentityToken.expiresAt > now + 60_000) {
+    return cachedIdentityToken.token;
+  }
+
+  try {
+    const token = await getGcloudIdentityToken();
+    cachedIdentityToken = { token, expiresAt: now + 50 * 60_000 };
+    return token;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "unknown error";
+    throw new OllamaConfigError(
+      `Ollama GCP auth failed (private Cloud Run). ` +
+        `Install/login gcloud as an account with run.invoker ` +
+        `(e.g. systemtraderjk3@gmail.com), and mount ~/.config/gcloud into the app. ` +
+        `Or set OLLAMA_GCP_API_KEY. gcloud error: ${detail}`
+    );
+  }
+}
+
+async function resolveAuthHeader(
+  config: OllamaConfig
+): Promise<string | undefined> {
+  if (config.apiKey) {
+    return `Bearer ${config.apiKey}`;
+  }
+  if (config.useGcloudIdentity) {
+    const token = await getGcpIdentityToken();
+    return `Bearer ${token}`;
+  }
+  return undefined;
+}
+
+/** Call Ollama /api/chat (Cloud or self-hosted GCP) and return message content. */
+export async function ollamaChat(
+  config: OllamaConfig,
+  userPrompt: string,
+  options?: { system?: string; timeoutMs?: number }
+): Promise<string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  const auth = await resolveAuthHeader(config);
+  if (auth) {
+    headers.Authorization = auth;
+  }
+
+  const messages: { role: string; content: string }[] = [];
+  if (options?.system) {
+    messages.push({ role: "system", content: options.system });
+  }
+  messages.push({ role: "user", content: userPrompt });
+
+  const controller = new AbortController();
+  const timeoutMs = options?.timeoutMs ?? 180_000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(`${config.baseUrl}/api/chat`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        model: config.model,
+        messages,
+        stream: false,
+      }),
+      signal: controller.signal,
+    });
+
+    const text = await res.text();
+    let data: ChatResponse = {};
+    try {
+      data = text ? (JSON.parse(text) as ChatResponse) : {};
+    } catch {
+      // non-JSON body
+    }
+
+    if (!res.ok) {
+      // Force token refresh on next attempt.
+      if (res.status === 401 || res.status === 403) {
+        cachedIdentityToken = null;
+      }
+      const detail =
+        data.error ||
+        text.slice(0, 300) ||
+        res.statusText ||
+        "Unknown Ollama error";
+      throw new OllamaRequestError(
+        `Ollama request failed (${res.status}): ${detail}`,
+        res.status >= 400 && res.status < 500 ? res.status : 502
+      );
+    }
+
+    const content = data.message?.content?.trim();
+    if (!content) {
+      throw new OllamaRequestError(
+        "Ollama returned an empty response. Check the model name and endpoint."
+      );
+    }
+    return content;
+  } catch (err) {
+    if (err instanceof OllamaRequestError || err instanceof OllamaConfigError) {
+      throw err;
+    }
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new OllamaRequestError(
+        "Ollama request timed out. Try a smaller model or shorter transcript.",
+        504
+      );
+    }
+    throw new OllamaRequestError(
+      err instanceof Error ? err.message : "Failed to reach Ollama"
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Strip code fences and normalize model output into HTML for the notes editor. */
+export function toStudyNotesHtml(raw: string): string {
+  let content = raw.trim();
+  const fenced = content.match(/```(?:html)?\s*([\s\S]*?)```/i);
+  if (fenced) content = fenced[1].trim();
+
+  if (/<[a-z][\s\S]*>/i.test(content)) {
+    return content;
+  }
+
+  // Plain text / light markdown → simple HTML
+  const escaped = content
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+
+  const lines = escaped.split(/\n/);
+  const blocks: string[] = [];
+  let listItems: string[] = [];
+
+  const flushList = () => {
+    if (listItems.length) {
+      blocks.push(`<ul>${listItems.map((li) => `<li>${li}</li>`).join("")}</ul>`);
+      listItems = [];
+    }
+  };
+
+  for (const line of lines) {
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    const bullet = line.match(/^[-*•]\s+(.+)$/);
+    if (heading) {
+      flushList();
+      const level = Math.min(heading[1].length + 1, 3); // # → h2, ## → h3
+      const tag = level === 2 ? "h2" : "h3";
+      blocks.push(`<${tag}>${heading[2]}</${tag}>`);
+    } else if (bullet) {
+      listItems.push(bullet[1]);
+    } else if (!line.trim()) {
+      flushList();
+    } else {
+      flushList();
+      blocks.push(`<p>${line}</p>`);
+    }
+  }
+  flushList();
+
+  return blocks.join("") || `<p>${escaped}</p>`;
+}
+
+/**
+ * Multi-step study notes:
+ * 1) sentence-aware sliding window with overlap (code, no LLM)
+ * 2) deep structured notes per chunk (LLM)
+ * 3) master study guide synthesis (LLM)
+ * Output: master guide + individual chunk note sections in one HTML document.
+ */
+export async function generateStudyNotesFromTranscript(
+  provider: OllamaProvider,
+  transcript: string,
+  prompts: StudyNotesPrompts = DEFAULT_STUDY_NOTES_PROMPTS
+): Promise<{ html: string; model: string; chunkCount: number }> {
+  const config = resolveOllamaConfig(provider);
+  const system = prompts.system;
+  const chatOpts = { system, timeoutMs: 180_000 };
+
+  // Step 1: sentence-aware sliding window with overlap (no ML / embeddings)
+  const chunks = chunkTranscriptSlidingWindow(transcript);
+  if (chunks.length === 0) {
+    throw new OllamaRequestError("Transcript is empty after chunking.", 400);
+  }
+
+  // Step 2: deep study notes for each chunk
+  const chunkNoteParts: Array<{ index: number; title: string; html: string }> =
+    [];
+  for (const c of chunks) {
+    const notesPrompt = applyPromptTemplate(prompts.notes, {
+      chunk: c.text,
+      chunk_title: c.title,
+      chunk_index: String(c.index),
+      chunk_count: String(chunks.length),
+      transcript,
+    });
+    const notesRaw = await ollamaChat(config, notesPrompt, chatOpts);
+    chunkNoteParts.push({
+      index: c.index,
+      title: c.title,
+      html: toStudyNotesHtml(notesRaw),
+    });
+  }
+
+  const combinedNotes = chunkNoteParts
+    .map(
+      (c) =>
+        `<section data-chunk="${c.index}" data-title="${c.title.replace(/"/g, "&quot;")}">\n${c.html}\n</section>`
+    )
+    .join("\n\n");
+
+  // Step 3: master study guide from all chunk notes
+  const summarizePrompt = applyPromptTemplate(prompts.summarize, {
+    chunk_notes: combinedNotes,
+    transcript,
+  });
+  const summaryRaw = await ollamaChat(config, summarizePrompt, chatOpts);
+  const masterHtml = toStudyNotesHtml(summaryRaw);
+
+  return {
+    html: assembleStudyNotesDocument({
+      masterHtml,
+      chunkNotes: chunkNoteParts,
+    }),
+    model: config.model,
+    chunkCount: chunks.length,
+  };
+}
