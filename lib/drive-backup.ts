@@ -33,8 +33,12 @@ const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
 
 // Backups run 1GB+ and only grow as recordings pile up, so a transient network
 // blip partway through shouldn't cost the whole transfer -- both the upload and
-// download below resume from wherever they left off instead of restarting.
-const MAX_TRANSFER_ATTEMPTS = 5;
+// download below checkpoint every CHUNK_SIZE bytes and resume from the last
+// acknowledged chunk instead of restarting (or losing however much happened to
+// be in flight when the connection dropped). 8 MiB is a multiple of the 256 KiB
+// granularity Drive requires for intermediate resumable-upload chunks.
+const CHUNK_SIZE = 8 * 1024 * 1024;
+const MAX_CHUNK_ATTEMPTS = 5;
 
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
 const RECORDINGS_PATH = process.env.RECORDINGS_PATH ?? "/recordings";
@@ -142,34 +146,45 @@ async function queryResumableUploadOffset(sessionUri: string, size: number): Pro
   return match ? Number(match[1]) + 1 : 0;
 }
 
-// Uploads to an already-initiated resumable session, streaming the file from disk.
-// If the connection drops partway through, this asks Drive how much it actually
-// received and resumes from that byte instead of restarting the whole (possibly
-// multi-GB) upload -- the same recovery Google's own client libraries do under
-// `resumable=True`/`resumable=true`, just implemented by hand since this app only
-// depends on google-auth-library, not the full googleapis Drive client.
+// Uploads to an already-initiated resumable session, streaming the file from disk
+// in fixed-size chunks rather than one PUT covering the whole remaining range --
+// each chunk is its own checkpoint, so a dropped connection costs at most one
+// chunk's worth of re-upload, not however much was left. On a failed chunk this
+// asks Drive how much it actually received before retrying, the same recovery
+// Google's own client libraries do under `resumable=True`/`resumable=true`, just
+// implemented by hand since this app only depends on google-auth-library, not
+// the full googleapis Drive client.
 async function uploadResumable<T>(sessionUri: string, filePath: string, mimeType: string, size: number): Promise<T> {
   let offset = 0;
-  for (let attempt = 1; attempt <= MAX_TRANSFER_ATTEMPTS; attempt++) {
+  let attempt = 0;
+
+  while (offset < size) {
+    const chunkEnd = Math.min(offset + CHUNK_SIZE, size) - 1; // inclusive
     try {
       const res = await rawDriveRequest<T>({
         url: sessionUri,
         method: "PUT",
         headers: {
           "Content-Type": mimeType,
-          "Content-Length": String(size - offset),
-          "Content-Range": `bytes ${offset}-${size - 1}/${size}`,
+          "Content-Length": String(chunkEnd - offset + 1),
+          "Content-Range": `bytes ${offset}-${chunkEnd}/${size}`,
         },
-        data: createReadStream(filePath, { start: offset }),
+        data: createReadStream(filePath, { start: offset, end: chunkEnd }),
         validateStatus: (status) => (status >= 200 && status < 300) || status === 308,
       });
-      if (res.status !== 308) return res.data;
+      if (res.status !== 308) return res.data; // final chunk accepted, upload complete
+      offset = chunkEnd + 1;
+      attempt = 0;
+      continue;
     } catch {
       // fall through to re-check progress and retry below
     }
+    if (++attempt > MAX_CHUNK_ATTEMPTS) {
+      throw new Error(`Drive resumable upload chunk failed after ${attempt} attempts.`);
+    }
     offset = await queryResumableUploadOffset(sessionUri, size);
   }
-  throw new Error(`Drive resumable upload did not complete after ${MAX_TRANSFER_ATTEMPTS} attempts.`);
+  throw new Error("Drive resumable upload ended without a final response.");
 }
 
 // Backups run 1GB+ (recordings dir + db dump), so the request body is streamed
@@ -250,28 +265,45 @@ export async function createBackup(): Promise<DriveBackupFile> {
   }
 }
 
-// Streams a Drive file to disk, resuming via HTTP Range requests if the connection
-// drops instead of restarting the whole (possibly multi-GB) download -- the
-// download-side counterpart to uploadResumable above. Drive's `alt=media` download
-// supports standard Range requests, so this just tracks how many bytes already
-// landed on disk and asks for the rest.
+async function getDriveFileSize(fileId: string): Promise<number> {
+  const { size } = await driveRequest<{ size?: string }>({
+    url: `${DRIVE_API}/files/${fileId}?fields=size`,
+  });
+  if (!size) throw new Error(`Drive did not report a size for file ${fileId}.`);
+  return Number(size);
+}
+
+// Streams a Drive file to disk in fixed-size chunks via HTTP Range requests --
+// the download-side counterpart to uploadResumable above, and for the same
+// reason: each chunk is its own checkpoint on disk, so a dropped connection
+// costs at most one chunk's worth of re-download, not the whole (possibly
+// multi-GB) file. Drive's `alt=media` download supports standard Range requests.
 async function downloadToFile(fileId: string, destPath: string): Promise<void> {
+  const size = await getDriveFileSize(fileId);
   let written = 0;
-  for (let attempt = 1; attempt <= MAX_TRANSFER_ATTEMPTS; attempt++) {
+  let attempt = 0;
+
+  while (written < size) {
+    const chunkEnd = Math.min(written + CHUNK_SIZE, size) - 1; // inclusive
     try {
       const res = await rawDriveRequest<Readable>({
         url: `${DRIVE_API}/files/${fileId}?alt=media`,
-        headers: written > 0 ? { Range: `bytes=${written}-` } : {},
+        headers: { Range: `bytes=${written}-${chunkEnd}` },
         responseType: "stream",
         validateStatus: (status) => status === 200 || status === 206,
       });
       await pipeline(res.data, createWriteStream(destPath, { flags: written > 0 ? "a" : "w" }));
-      return;
+      written = chunkEnd + 1;
+      attempt = 0;
+      continue;
     } catch {
-      written = (await fs.stat(destPath).catch(() => undefined))?.size ?? 0;
+      // fall through to re-check progress and retry below
     }
+    if (++attempt > MAX_CHUNK_ATTEMPTS) {
+      throw new Error(`Drive download chunk failed after ${attempt} attempts.`);
+    }
+    written = (await fs.stat(destPath).catch(() => undefined))?.size ?? 0;
   }
-  throw new Error(`Drive download did not complete after ${MAX_TRANSFER_ATTEMPTS} attempts.`);
 }
 
 /** Restore a backup by Drive file id, overwriting the DB and merging recordings back in. */
