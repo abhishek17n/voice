@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import RecordingList from "@/components/RecordingList";
 import LogoutButton from "@/components/LogoutButton";
 import SettingsPanel from "@/components/SettingsPanel";
+import DriveBackupPanel from "@/components/DriveBackupPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -62,6 +63,7 @@ export default async function Home() {
               initialLanguage={currentLanguage}
               initialBeamSize={currentBeamSize}
             />
+            <DriveBackupPanel />
             <LogoutButton />
           </div>
         </div>
