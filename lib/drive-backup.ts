@@ -17,7 +17,9 @@
 import { execFile } from "child_process";
 import { promisify } from "util";
 import fs from "fs/promises";
-import { existsSync, readFileSync } from "fs";
+import { createReadStream, createWriteStream, existsSync, readFileSync } from "fs";
+import type { Readable } from "stream";
+import { pipeline } from "stream/promises";
 import os from "os";
 import path from "path";
 import { GoogleAuth, type AuthClient } from "google-auth-library";
@@ -79,7 +81,8 @@ async function driveRequest<T>(opts: {
   method?: "GET" | "POST";
   headers?: Record<string, string>;
   data?: unknown;
-  responseType?: "json" | "arraybuffer";
+  multipart?: { headers: Record<string, string>; content: string | Readable }[];
+  responseType?: "json" | "arraybuffer" | "stream";
 }): Promise<T> {
   const client = getClient();
   try {
@@ -108,26 +111,23 @@ async function getOrCreateBackupFolder(): Promise<string> {
   return folder.id;
 }
 
+// Backups run 1GB+ (recordings dir + db dump), so the request body is streamed
+// from disk instead of buffered into memory -- reading the whole file into a
+// Buffer here is what used to OOM-kill the app container (2g limit) on every
+// backup once recordings grew past a few hundred MB. gaxios' `multipart` option
+// streams each part (via async generator + PassThrough) instead of building the
+// full multipart body up front, so memory use stays flat regardless of file size.
 async function uploadFile(name: string, filePath: string, mimeType: string): Promise<DriveBackupFile> {
   const folderId = await getOrCreateBackupFolder();
   const metadata = { name, parents: [folderId] };
-  const boundary = `voice-backup-${Date.now()}`;
-  const fileBytes = await fs.readFile(filePath);
-
-  const body = Buffer.concat([
-    Buffer.from(
-      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n` +
-        `--${boundary}\r\nContent-Type: ${mimeType}\r\n\r\n`
-    ),
-    fileBytes,
-    Buffer.from(`\r\n--${boundary}--`),
-  ]);
 
   return await driveRequest<DriveBackupFile>({
     url: `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id,name,size,createdTime`,
     method: "POST",
-    headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
-    data: body,
+    multipart: [
+      { headers: { "Content-Type": "application/json; charset=UTF-8" }, content: JSON.stringify(metadata) },
+      { headers: { "Content-Type": mimeType }, content: createReadStream(filePath) },
+    ],
   });
 }
 
@@ -192,11 +192,13 @@ export async function restoreBackup(
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "voice-restore-"));
   try {
     const combinedPath = path.join(tmpDir, "backup.tar.gz");
-    const data = await driveRequest<ArrayBuffer>({
+    // Same reasoning as uploadFile: stream Drive's response straight to disk
+    // rather than buffering the whole (1GB+) file into memory as an ArrayBuffer.
+    const download = await driveRequest<Readable>({
       url: `${DRIVE_API}/files/${fileId}?alt=media`,
-      responseType: "arraybuffer",
+      responseType: "stream",
     });
-    await fs.writeFile(combinedPath, Buffer.from(data));
+    await pipeline(download, createWriteStream(combinedPath));
 
     await execFileAsync("tar", ["xzf", combinedPath, "-C", tmpDir]);
 
