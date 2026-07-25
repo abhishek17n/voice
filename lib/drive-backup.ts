@@ -31,6 +31,11 @@ const BACKUP_FOLDER_NAME = "Voice Backups";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
 const DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3";
 
+// Backups run 1GB+ and only grow as recordings pile up, so a transient network
+// blip partway through shouldn't cost the whole transfer -- both the upload and
+// download below resume from wherever they left off instead of restarting.
+const MAX_TRANSFER_ATTEMPTS = 5;
+
 const DATABASE_URL = process.env.DATABASE_URL ?? "";
 const RECORDINGS_PATH = process.env.RECORDINGS_PATH ?? "/recordings";
 
@@ -76,21 +81,30 @@ function getClient(): AuthClient {
   return cachedClient;
 }
 
-async function driveRequest<T>(opts: {
+interface DriveRequestOptions {
   url: string;
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PUT";
   headers?: Record<string, string>;
   data?: unknown;
   multipart?: { headers: Record<string, string>; content: string | Readable }[];
   responseType?: "json" | "arraybuffer" | "stream";
-}): Promise<T> {
+  validateStatus?: (status: number) => boolean;
+}
+
+// Returns the full response (status/headers included) -- needed for the resumable
+// upload/download protocols below, which read the Location/Range response headers.
+async function rawDriveRequest<T>(opts: DriveRequestOptions) {
   const client = getClient();
   try {
-    const res = await client.request<T>(opts);
-    return res.data;
+    return await client.request<T>(opts);
   } catch (err) {
     throw new Error(`Drive API request failed on ${opts.url}: ${err instanceof Error ? err.message : err}`);
   }
+}
+
+async function driveRequest<T>(opts: DriveRequestOptions): Promise<T> {
+  const res = await rawDriveRequest<T>(opts);
+  return res.data;
 }
 
 async function getOrCreateBackupFolder(): Promise<string> {
@@ -111,24 +125,78 @@ async function getOrCreateBackupFolder(): Promise<string> {
   return folder.id;
 }
 
+// Drive's documented way to recover an interrupted resumable upload: a bare PUT
+// with no body and a `bytes */total` Content-Range. Drive replies 308 with the
+// range it actually has, or 200/201 if the upload had in fact already finished
+// (e.g. the response to the original PUT was lost after Drive received it).
+async function queryResumableUploadOffset(sessionUri: string, size: number): Promise<number> {
+  const res = await rawDriveRequest<void>({
+    url: sessionUri,
+    method: "PUT",
+    headers: { "Content-Range": `bytes */${size}` },
+    validateStatus: () => true,
+  });
+  if (res.status === 200 || res.status === 201) return size;
+  const range = (res.headers as Record<string, string>)["range"];
+  const match = range && /bytes=0-(\d+)/.exec(range);
+  return match ? Number(match[1]) + 1 : 0;
+}
+
+// Uploads to an already-initiated resumable session, streaming the file from disk.
+// If the connection drops partway through, this asks Drive how much it actually
+// received and resumes from that byte instead of restarting the whole (possibly
+// multi-GB) upload -- the same recovery Google's own client libraries do under
+// `resumable=True`/`resumable=true`, just implemented by hand since this app only
+// depends on google-auth-library, not the full googleapis Drive client.
+async function uploadResumable<T>(sessionUri: string, filePath: string, mimeType: string, size: number): Promise<T> {
+  let offset = 0;
+  for (let attempt = 1; attempt <= MAX_TRANSFER_ATTEMPTS; attempt++) {
+    try {
+      const res = await rawDriveRequest<T>({
+        url: sessionUri,
+        method: "PUT",
+        headers: {
+          "Content-Type": mimeType,
+          "Content-Length": String(size - offset),
+          "Content-Range": `bytes ${offset}-${size - 1}/${size}`,
+        },
+        data: createReadStream(filePath, { start: offset }),
+        validateStatus: (status) => (status >= 200 && status < 300) || status === 308,
+      });
+      if (res.status !== 308) return res.data;
+    } catch {
+      // fall through to re-check progress and retry below
+    }
+    offset = await queryResumableUploadOffset(sessionUri, size);
+  }
+  throw new Error(`Drive resumable upload did not complete after ${MAX_TRANSFER_ATTEMPTS} attempts.`);
+}
+
 // Backups run 1GB+ (recordings dir + db dump), so the request body is streamed
 // from disk instead of buffered into memory -- reading the whole file into a
 // Buffer here is what used to OOM-kill the app container (2g limit) on every
-// backup once recordings grew past a few hundred MB. gaxios' `multipart` option
-// streams each part (via async generator + PassThrough) instead of building the
-// full multipart body up front, so memory use stays flat regardless of file size.
+// backup once recordings grew past a few hundred MB. Uses a real resumable
+// upload session (see uploadResumable) rather than one streamed-but-unresumable
+// request, so a dropped connection costs a retry, not the whole upload.
 async function uploadFile(name: string, filePath: string, mimeType: string): Promise<DriveBackupFile> {
   const folderId = await getOrCreateBackupFolder();
+  const { size } = await fs.stat(filePath);
   const metadata = { name, parents: [folderId] };
 
-  return await driveRequest<DriveBackupFile>({
-    url: `${DRIVE_UPLOAD_API}/files?uploadType=multipart&fields=id,name,size,createdTime`,
+  const initRes = await rawDriveRequest<void>({
+    url: `${DRIVE_UPLOAD_API}/files?uploadType=resumable&fields=id,name,size,createdTime`,
     method: "POST",
-    multipart: [
-      { headers: { "Content-Type": "application/json; charset=UTF-8" }, content: JSON.stringify(metadata) },
-      { headers: { "Content-Type": mimeType }, content: createReadStream(filePath) },
-    ],
+    headers: {
+      "Content-Type": "application/json; charset=UTF-8",
+      "X-Upload-Content-Type": mimeType,
+      "X-Upload-Content-Length": String(size),
+    },
+    data: metadata,
   });
+  const sessionUri = (initRes.headers as Record<string, string>)["location"];
+  if (!sessionUri) throw new Error("Drive did not return a resumable upload session URI.");
+
+  return await uploadResumable<DriveBackupFile>(sessionUri, filePath, mimeType, size);
 }
 
 export async function listBackups(): Promise<DriveBackupFile[]> {
@@ -182,6 +250,30 @@ export async function createBackup(): Promise<DriveBackupFile> {
   }
 }
 
+// Streams a Drive file to disk, resuming via HTTP Range requests if the connection
+// drops instead of restarting the whole (possibly multi-GB) download -- the
+// download-side counterpart to uploadResumable above. Drive's `alt=media` download
+// supports standard Range requests, so this just tracks how many bytes already
+// landed on disk and asks for the rest.
+async function downloadToFile(fileId: string, destPath: string): Promise<void> {
+  let written = 0;
+  for (let attempt = 1; attempt <= MAX_TRANSFER_ATTEMPTS; attempt++) {
+    try {
+      const res = await rawDriveRequest<Readable>({
+        url: `${DRIVE_API}/files/${fileId}?alt=media`,
+        headers: written > 0 ? { Range: `bytes=${written}-` } : {},
+        responseType: "stream",
+        validateStatus: (status) => status === 200 || status === 206,
+      });
+      await pipeline(res.data, createWriteStream(destPath, { flags: written > 0 ? "a" : "w" }));
+      return;
+    } catch {
+      written = (await fs.stat(destPath).catch(() => undefined))?.size ?? 0;
+    }
+  }
+  throw new Error(`Drive download did not complete after ${MAX_TRANSFER_ATTEMPTS} attempts.`);
+}
+
 /** Restore a backup by Drive file id, overwriting the DB and merging recordings back in. */
 export async function restoreBackup(
   fileId: string,
@@ -192,13 +284,7 @@ export async function restoreBackup(
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "voice-restore-"));
   try {
     const combinedPath = path.join(tmpDir, "backup.tar.gz");
-    // Same reasoning as uploadFile: stream Drive's response straight to disk
-    // rather than buffering the whole (1GB+) file into memory as an ArrayBuffer.
-    const download = await driveRequest<Readable>({
-      url: `${DRIVE_API}/files/${fileId}?alt=media`,
-      responseType: "stream",
-    });
-    await pipeline(download, createWriteStream(combinedPath));
+    await downloadToFile(fileId, combinedPath);
 
     await execFileAsync("tar", ["xzf", combinedPath, "-C", tmpDir]);
 
