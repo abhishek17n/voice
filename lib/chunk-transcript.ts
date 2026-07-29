@@ -21,11 +21,17 @@ export interface ChunkOptions {
   overlapChars?: number;
   /** Hard cap on number of chunks (default 30). */
   maxChunks?: number;
+  /** Hard cap on transcript length before chunking (default 80000). */
+  maxSourceChars?: number;
+  /** Ceiling for the auto-growth window used to stay within maxChunks (default targetChars * 1.5). */
+  growthCeilingChars?: number;
 }
 
 const DEFAULT_TARGET = 2200;
 const DEFAULT_OVERLAP = 400;
 const DEFAULT_MAX = 30;
+const DEFAULT_MAX_SOURCE_CHARS = 80_000;
+const GROWTH_FACTOR = 1.45;
 
 /** Common abbreviations that should not end a sentence. */
 const ABBREV =
@@ -66,16 +72,29 @@ export function chunkTranscriptSlidingWindow(
   transcript: string,
   options: ChunkOptions = {}
 ): TranscriptChunk[] {
-  const targetChars = Math.max(400, options.targetChars ?? DEFAULT_TARGET);
+  const maxSourceChars = Math.max(
+    1000,
+    options.maxSourceChars ?? DEFAULT_MAX_SOURCE_CHARS
+  );
+  const source =
+    transcript.length > maxSourceChars
+      ? transcript.slice(0, maxSourceChars)
+      : transcript;
+
+  const baseTarget = Math.max(400, options.targetChars ?? DEFAULT_TARGET);
   const overlapChars = Math.max(
     0,
-    Math.min(options.overlapChars ?? DEFAULT_OVERLAP, targetChars - 100)
+    Math.min(options.overlapChars ?? DEFAULT_OVERLAP, baseTarget - 100)
   );
   const maxChunks = Math.max(1, options.maxChunks ?? DEFAULT_MAX);
+  const growthCeiling = Math.max(
+    baseTarget,
+    options.growthCeilingChars ?? Math.round(baseTarget * 1.5)
+  );
 
-  const sentences = splitSentences(transcript);
+  const sentences = splitSentences(source);
   if (sentences.length === 0) {
-    const t = transcript.trim();
+    const t = source.trim();
     return t
       ? [
           {
@@ -91,7 +110,7 @@ export function chunkTranscriptSlidingWindow(
 
   // Single short transcript → one chunk
   const full = sentences.join(" ");
-  if (full.length <= targetChars) {
+  if (full.length <= baseTarget) {
     return [
       {
         index: 1,
@@ -103,10 +122,39 @@ export function chunkTranscriptSlidingWindow(
     ];
   }
 
+  // Grow the window as needed to stay within maxChunks, rather than
+  // dumping a huge remainder into one oversized final chunk.
+  let targetChars = baseTarget;
+  let chunks = buildWindows(sentences, targetChars, overlapChars);
+  while (chunks.length > maxChunks && targetChars < growthCeiling) {
+    targetChars = Math.min(growthCeiling, Math.round(targetChars * GROWTH_FACTOR));
+    chunks = buildWindows(sentences, targetChars, overlapChars);
+  }
+
+  // Still over maxChunks at the growth ceiling (pathological input): fall
+  // back to absorbing the remainder into the last allowed chunk.
+  if (chunks.length > maxChunks) {
+    chunks = chunks.slice(0, maxChunks);
+    const last = chunks[chunks.length - 1];
+    const rest = sentences.slice(last.startSentence).join(" ");
+    last.text = rest;
+    last.endSentence = sentences.length;
+    last.title = `Chunk ${last.index} · ${firstWords(rest)}`;
+  }
+
+  return chunks;
+}
+
+/** One windowing pass at a fixed target size — no maxChunks enforcement. */
+function buildWindows(
+  sentences: string[],
+  targetChars: number,
+  overlapChars: number
+): TranscriptChunk[] {
   const chunks: TranscriptChunk[] = [];
   let start = 0;
 
-  while (start < sentences.length && chunks.length < maxChunks) {
+  while (start < sentences.length) {
     let end = start;
     let size = 0;
 
@@ -117,11 +165,6 @@ export function chunkTranscriptSlidingWindow(
       size += nextLen;
       end += 1;
       if (size >= targetChars) break;
-    }
-
-    // If this is the last allowed chunk, absorb the rest
-    if (chunks.length === maxChunks - 1) {
-      end = sentences.length;
     }
 
     const text = sentences.slice(start, end).join(" ");
@@ -150,15 +193,6 @@ export function chunkTranscriptSlidingWindow(
     }
     // Ensure progress even if a single sentence is huge
     start = nextStart <= start ? end : nextStart;
-  }
-
-  // If we hit maxChunks early, append remainder to last chunk
-  if (chunks.length && chunks[chunks.length - 1].endSentence < sentences.length) {
-    const last = chunks[chunks.length - 1];
-    const rest = sentences.slice(last.startSentence).join(" ");
-    last.text = rest;
-    last.endSentence = sentences.length;
-    last.title = `Chunk ${last.index} · ${firstWords(rest)}`;
   }
 
   return chunks;

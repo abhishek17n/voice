@@ -13,6 +13,7 @@ const execFileAsync = promisify(execFile);
 export type OllamaProvider = "cloud" | "gcp";
 
 export interface OllamaConfig {
+  provider: OllamaProvider;
   baseUrl: string;
   /** Explicit bearer token (Cloud API key or pre-minted identity token). */
   apiKey?: string;
@@ -33,6 +34,7 @@ export function resolveOllamaConfig(provider: OllamaProvider): OllamaConfig {
       );
     }
     return {
+      provider,
       baseUrl: (process.env.OLLAMA_CLOUD_URL ?? "https://ollama.com").replace(
         /\/$/,
         ""
@@ -54,6 +56,7 @@ export function resolveOllamaConfig(provider: OllamaProvider): OllamaConfig {
   // Private Cloud Run needs a Google identity token.
   // Prefer explicit key; otherwise use gcloud in the app container / host.
   return {
+    provider,
     baseUrl,
     apiKey,
     useGcloudIdentity: !apiKey,
@@ -81,6 +84,26 @@ interface ChatResponse {
   message?: { content?: string };
   error?: string;
 }
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+const RETRYABLE_STATUS_CODES = new Set([429, 503]);
+
+/** Retry schedule for the hosted, already-warm Ollama Cloud API. */
+const WARM_RETRY_DELAYS_MS = [2000, 4000];
+
+/**
+ * Retry schedule for the self-hosted Cloud Run Ollama instance, which scales
+ * to zero when idle. The first request after idle time has to wait for a
+ * container (and the model) to boot, so a cold-started request that fails
+ * needs real gaps before retrying rather than a quick backoff.
+ */
+const COLD_START_RETRY_DELAYS_MS = [5000, 15000, 30000, 45000];
+
+/** Pause between sequential per-chunk calls as cheap insurance against rate limits. */
+const CHUNK_PACE_MS = 1500;
 
 async function getGcloudIdentityToken(): Promise<string> {
   const { stdout } = await execFileAsync(
@@ -135,7 +158,14 @@ async function resolveAuthHeader(
   return undefined;
 }
 
-/** Call Ollama /api/chat (Cloud or self-hosted GCP) and return message content. */
+/**
+ * Call Ollama /api/chat (Cloud or self-hosted GCP) and return message content.
+ *
+ * Retries on 429/503 and on network/timeout failures. The GCP provider uses a
+ * longer, more patient backoff schedule than Cloud, since its Cloud Run
+ * instance scales to zero when idle and a cold start can make the first
+ * request after idle time fail or hang before the container is ready.
+ */
 export async function ollamaChat(
   config: OllamaConfig,
   userPrompt: string,
@@ -144,10 +174,6 @@ export async function ollamaChat(
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  const auth = await resolveAuthHeader(config);
-  if (auth) {
-    headers.Authorization = auth;
-  }
 
   const messages: { role: string; content: string }[] = [];
   if (options?.system) {
@@ -155,69 +181,107 @@ export async function ollamaChat(
   }
   messages.push({ role: "user", content: userPrompt });
 
-  const controller = new AbortController();
   const timeoutMs = options?.timeoutMs ?? 180_000;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const retryDelays =
+    config.provider === "gcp" ? COLD_START_RETRY_DELAYS_MS : WARM_RETRY_DELAYS_MS;
 
-  try {
-    const res = await fetch(`${config.baseUrl}/api/chat`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        model: config.model,
-        messages,
-        stream: false,
-      }),
-      signal: controller.signal,
-    });
+  let lastErr: Error = new OllamaRequestError("Failed to reach Ollama");
 
-    const text = await res.text();
-    let data: ChatResponse = {};
+  for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+    const auth = await resolveAuthHeader(config);
+    if (auth) {
+      headers.Authorization = auth;
+    } else {
+      delete headers.Authorization;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
     try {
-      data = text ? (JSON.parse(text) as ChatResponse) : {};
-    } catch {
-      // non-JSON body
-    }
+      const res = await fetch(`${config.baseUrl}/api/chat`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: config.model,
+          messages,
+          stream: false,
+        }),
+        signal: controller.signal,
+      });
 
-    if (!res.ok) {
-      // Force token refresh on next attempt.
-      if (res.status === 401 || res.status === 403) {
-        cachedIdentityToken = null;
+      const text = await res.text();
+      let data: ChatResponse = {};
+      try {
+        data = text ? (JSON.parse(text) as ChatResponse) : {};
+      } catch {
+        // non-JSON body
       }
-      const detail =
-        data.error ||
-        text.slice(0, 300) ||
-        res.statusText ||
-        "Unknown Ollama error";
-      throw new OllamaRequestError(
-        `Ollama request failed (${res.status}): ${detail}`,
-        res.status >= 400 && res.status < 500 ? res.status : 502
-      );
-    }
 
-    const content = data.message?.content?.trim();
-    if (!content) {
+      if (!res.ok) {
+        // Force token refresh on next attempt.
+        if (res.status === 401 || res.status === 403) {
+          cachedIdentityToken = null;
+        }
+        const detail =
+          data.error ||
+          text.slice(0, 300) ||
+          res.statusText ||
+          "Unknown Ollama error";
+        const err = new OllamaRequestError(
+          `Ollama request failed (${res.status}): ${detail}`,
+          res.status >= 400 && res.status < 500 ? res.status : 502
+        );
+
+        if (RETRYABLE_STATUS_CODES.has(res.status) && attempt < retryDelays.length) {
+          lastErr = err;
+          await sleep(retryDelays[attempt]);
+          continue;
+        }
+        throw err;
+      }
+
+      const content = data.message?.content?.trim();
+      if (!content) {
+        throw new OllamaRequestError(
+          "Ollama returned an empty response. Check the model name and endpoint."
+        );
+      }
+      return content;
+    } catch (err) {
+      if (err instanceof OllamaConfigError) {
+        throw err;
+      }
+      if (err instanceof OllamaRequestError) {
+        throw err;
+      }
+
+      const isTimeout = err instanceof Error && err.name === "AbortError";
+      const isNetworkError = err instanceof TypeError;
+
+      if ((isTimeout || isNetworkError) && attempt < retryDelays.length) {
+        lastErr = err instanceof Error ? err : new Error(String(err));
+        await sleep(retryDelays[attempt]);
+        continue;
+      }
+
+      if (isTimeout) {
+        throw new OllamaRequestError(
+          config.provider === "gcp"
+            ? "Ollama request timed out repeatedly. The Cloud Run instance may be cold-starting slowly — try again shortly."
+            : "Ollama request timed out. Try a smaller model or shorter transcript.",
+          504
+        );
+      }
       throw new OllamaRequestError(
-        "Ollama returned an empty response. Check the model name and endpoint."
+        err instanceof Error ? err.message : "Failed to reach Ollama"
       );
+    } finally {
+      clearTimeout(timer);
     }
-    return content;
-  } catch (err) {
-    if (err instanceof OllamaRequestError || err instanceof OllamaConfigError) {
-      throw err;
-    }
-    if (err instanceof Error && err.name === "AbortError") {
-      throw new OllamaRequestError(
-        "Ollama request timed out. Try a smaller model or shorter transcript.",
-        504
-      );
-    }
-    throw new OllamaRequestError(
-      err instanceof Error ? err.message : "Failed to reach Ollama"
-    );
-  } finally {
-    clearTimeout(timer);
   }
+
+  throw lastErr;
 }
 
 /** Strip code fences and normalize model output into HTML for the notes editor. */
@@ -291,10 +355,12 @@ export async function generateStudyNotesFromTranscript(
     throw new OllamaRequestError("Transcript is empty after chunking.", 400);
   }
 
-  // Step 2: deep study notes for each chunk
+  // Step 2: deep study notes for each chunk. Paced to avoid tripping rate
+  // limits on sequential calls to the same provider.
   const chunkNoteParts: Array<{ index: number; title: string; html: string }> =
     [];
-  for (const c of chunks) {
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i];
     const notesPrompt = applyPromptTemplate(prompts.notes, {
       chunk: c.text,
       chunk_title: c.title,
@@ -308,6 +374,9 @@ export async function generateStudyNotesFromTranscript(
       title: c.title,
       html: toStudyNotesHtml(notesRaw),
     });
+    if (i < chunks.length - 1) {
+      await sleep(CHUNK_PACE_MS);
+    }
   }
 
   const combinedNotes = chunkNoteParts
