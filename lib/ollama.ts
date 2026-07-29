@@ -334,13 +334,14 @@ export function toStudyNotesHtml(raw: string): string {
 }
 
 /**
- * Multi-step study notes:
+ * Multi-step notes generation, shared by every notes "kind" (study notes,
+ * meeting notes, list-of-points, …) — only the prompts differ:
  * 1) sentence-aware sliding window with overlap (code, no LLM)
  * 2) deep structured notes per chunk (LLM)
- * 3) master study guide synthesis (LLM)
- * Output: master guide + individual chunk note sections in one HTML document.
+ * 3) master synthesis (LLM)
+ * Output: master section + individual chunk note sections in one HTML document.
  */
-export async function generateStudyNotesFromTranscript(
+export async function generateNotesFromTranscript(
   provider: OllamaProvider,
   transcript: string,
   prompts: StudyNotesPrompts = DEFAULT_STUDY_NOTES_PROMPTS
@@ -403,3 +404,6 @@ export async function generateStudyNotesFromTranscript(
     chunkCount: chunks.length,
   };
 }
+
+/** @deprecated use generateNotesFromTranscript — kept as an alias so existing imports keep working. */
+export const generateStudyNotesFromTranscript = generateNotesFromTranscript;

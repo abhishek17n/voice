@@ -13,13 +13,15 @@ model Setting {
 }
 
 model Recording {
-  id         String   @id @default(cuid())
-  title      String   @default("")
-  duration   Int
-  filename   String
-  transcript String?
-  studyNotes String?
-  status     String   @default("PENDING")
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id           String   @id @default(cuid())
+  title        String   @default("")
+  duration     Int
+  filename     String
+  transcript   String?
+  studyNotes   String?
+  meetingNotes String?
+  keyPoints    String?
+  status       String   @default("PENDING")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }

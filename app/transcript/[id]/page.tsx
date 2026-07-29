@@ -96,6 +96,8 @@ export default async function TranscriptPage({
           recordingId={recording.id}
           transcript={recording.transcript ?? ""}
           studyNotes={recording.studyNotes ?? ""}
+          meetingNotes={recording.meetingNotes ?? ""}
+          keyPoints={recording.keyPoints ?? ""}
         />
       </main>
     </div>

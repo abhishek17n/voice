@@ -2,13 +2,16 @@
 
 import { useState } from "react";
 import TranscriptEditor from "@/components/TranscriptEditor";
-import StudyNotesEditor from "@/components/StudyNotesEditor";
+import NotesEditor from "@/components/NotesEditor";
+import { NOTES_KIND_CONFIGS } from "@/lib/notes-kinds";
 
-type Tab = "transcript" | "notes" | "split";
+type Tab = "transcript" | "study" | "meeting" | "points" | "split";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "transcript", label: "Transcript" },
-  { id: "notes", label: "Study notes" },
+  { id: "study", label: NOTES_KIND_CONFIGS.study.label },
+  { id: "meeting", label: NOTES_KIND_CONFIGS.meeting.label },
+  { id: "points", label: NOTES_KIND_CONFIGS.points.label },
   { id: "split", label: "Side by side" },
 ];
 
@@ -16,10 +19,14 @@ export default function NotesTabs({
   recordingId,
   transcript,
   studyNotes,
+  meetingNotes,
+  keyPoints,
 }: {
   recordingId: string;
   transcript: string;
   studyNotes: string;
+  meetingNotes: string;
+  keyPoints: string;
 }) {
   const [tab, setTab] = useState<Tab>("split");
   const hasTranscript = Boolean(transcript?.trim());
@@ -28,7 +35,7 @@ export default function NotesTabs({
     <div className="flex flex-col gap-3 flex-1 min-h-[70vh] lg:min-h-[calc(100vh-16rem)]">
       <div
         role="tablist"
-        aria-label="Transcript and study notes"
+        aria-label="Transcript and notes"
         className="flex items-center gap-1 bg-white/80 border border-emerald-50 rounded-full p-1 shadow-sm shadow-emerald-50 w-fit max-w-full overflow-x-auto shrink-0"
       >
         {TABS.map((t) => {
@@ -61,13 +68,16 @@ export default function NotesTabs({
             </div>
           </section>
           <section className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col min-h-[50vh] lg:min-h-0 overflow-auto">
-            <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">Study notes</p>
+            <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
+              {NOTES_KIND_CONFIGS.study.label}
+            </p>
             <div className="flex-1 min-h-0 flex flex-col">
-              <StudyNotesEditor
+              <NotesEditor
                 recordingId={recordingId}
                 initialHtml={studyNotes}
                 fillHeight
                 hasTranscript={hasTranscript}
+                kindConfig={NOTES_KIND_CONFIGS.study}
               />
             </div>
           </section>
@@ -86,18 +96,61 @@ export default function NotesTabs({
         </section>
       )}
 
-      {tab === "notes" && (
+      {tab === "study" && (
         <section
           role="tabpanel"
           className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
         >
-          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">Study notes</p>
+          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
+            {NOTES_KIND_CONFIGS.study.label}
+          </p>
           <div className="flex-1 min-h-0 flex flex-col">
-            <StudyNotesEditor
+            <NotesEditor
               recordingId={recordingId}
               initialHtml={studyNotes}
               fillHeight
               hasTranscript={hasTranscript}
+              kindConfig={NOTES_KIND_CONFIGS.study}
+            />
+          </div>
+        </section>
+      )}
+
+      {tab === "meeting" && (
+        <section
+          role="tabpanel"
+          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
+        >
+          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
+            {NOTES_KIND_CONFIGS.meeting.label}
+          </p>
+          <div className="flex-1 min-h-0 flex flex-col">
+            <NotesEditor
+              recordingId={recordingId}
+              initialHtml={meetingNotes}
+              fillHeight
+              hasTranscript={hasTranscript}
+              kindConfig={NOTES_KIND_CONFIGS.meeting}
+            />
+          </div>
+        </section>
+      )}
+
+      {tab === "points" && (
+        <section
+          role="tabpanel"
+          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
+        >
+          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
+            {NOTES_KIND_CONFIGS.points.label}
+          </p>
+          <div className="flex-1 min-h-0 flex flex-col">
+            <NotesEditor
+              recordingId={recordingId}
+              initialHtml={keyPoints}
+              fillHeight
+              hasTranscript={hasTranscript}
+              kindConfig={NOTES_KIND_CONFIGS.points}
             />
           </div>
         </section>

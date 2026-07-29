@@ -1,11 +1,8 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
-import {
-  CHUNKING_METHOD_DESCRIPTION,
-  DEFAULT_STUDY_NOTES_PROMPTS,
-  type StudyNotesPrompts,
-} from "@/lib/study-notes-prompts";
+import { CHUNKING_METHOD_DESCRIPTION } from "@/lib/study-notes-prompts";
+import type { NotesKindConfig, NotesPrompts } from "@/lib/notes-kinds";
 
 type OllamaProvider = "cloud" | "gcp";
 
@@ -14,6 +11,7 @@ interface Props {
   initialHtml: string;
   fillHeight?: boolean;
   hasTranscript?: boolean;
+  kindConfig: NotesKindConfig;
 }
 
 function looksLikeHtml(value: string): boolean {
@@ -29,33 +27,14 @@ function toDisplayHtml(value: string): string {
   return div.innerHTML.split("\n").join("<br>");
 }
 
-const PROMPT_FIELDS: {
-  key: keyof StudyNotesPrompts;
-  label: string;
-  hint: string;
-}[] = [
-  {
-    key: "system",
-    label: "System prompt",
-    hint: "Shared instructions for all LLM steps",
-  },
-  {
-    key: "notes",
-    label: "Per-chunk notes prompt",
-    hint: "Used for each transcript window. Placeholders: {{chunk}}, {{chunk_title}}, {{chunk_index}}, {{chunk_count}}",
-  },
-  {
-    key: "summarize",
-    label: "Master study guide prompt",
-    hint: "Used to merge all chunk notes. Placeholder: {{chunk_notes}}",
-  },
-];
+const PROMPT_FIELD_KEYS: (keyof NotesPrompts)[] = ["system", "notes", "summarize"];
 
-export default function StudyNotesEditor({
+export default function NotesEditor({
   recordingId,
   initialHtml,
   fillHeight = false,
   hasTranscript = true,
+  kindConfig,
 }: Props) {
   const editorRef = useRef<HTMLDivElement | null>(null);
   const loadedRef = useRef(false);
@@ -67,12 +46,8 @@ export default function StudyNotesEditor({
   const [generateStatus, setGenerateStatus] = useState<string | null>(null);
 
   const [showPrompts, setShowPrompts] = useState(false);
-  const [prompts, setPrompts] = useState<StudyNotesPrompts>(
-    DEFAULT_STUDY_NOTES_PROMPTS
-  );
-  const [defaults, setDefaults] = useState<StudyNotesPrompts>(
-    DEFAULT_STUDY_NOTES_PROMPTS
-  );
+  const [prompts, setPrompts] = useState<NotesPrompts>(kindConfig.defaultPrompts);
+  const [defaults, setDefaults] = useState<NotesPrompts>(kindConfig.defaultPrompts);
   const [promptsLoaded, setPromptsLoaded] = useState(false);
   const [promptsSaving, setPromptsSaving] = useState(false);
   const [promptsSaved, setPromptsSaved] = useState(true);
@@ -98,29 +73,27 @@ export default function StudyNotesEditor({
       try {
         const res = await fetch("/api/settings");
         if (!res.ok) return;
-        const data = (await res.json()) as {
-          study_notes_prompts?: StudyNotesPrompts;
-          study_notes_prompts_defaults?: StudyNotesPrompts;
-          study_notes_chunking?: string;
-        };
+        const data = (await res.json()) as Record<string, unknown>;
         if (cancelled) return;
-        if (data.study_notes_prompts_defaults) {
-          setDefaults(data.study_notes_prompts_defaults);
-        }
-        if (data.study_notes_prompts) {
-          // Drop legacy LLM-chunk field if present in older clients/DB payloads
-          const { system, notes, summarize } = data.study_notes_prompts as StudyNotesPrompts & {
-            chunk?: string;
-          };
+        const kindDefaults = data[kindConfig.settingsDefaultsField] as
+          | NotesPrompts
+          | undefined;
+        if (kindDefaults) setDefaults(kindDefaults);
+
+        const kindPrompts = data[kindConfig.settingsField] as
+          | (NotesPrompts & { chunk?: string })
+          | undefined;
+        if (kindPrompts) {
+          const { system, notes, summarize } = kindPrompts;
           setPrompts({
-            system: system || DEFAULT_STUDY_NOTES_PROMPTS.system,
-            notes: notes || DEFAULT_STUDY_NOTES_PROMPTS.notes,
-            summarize: summarize || DEFAULT_STUDY_NOTES_PROMPTS.summarize,
+            system: system || kindConfig.defaultPrompts.system,
+            notes: notes || kindConfig.defaultPrompts.notes,
+            summarize: summarize || kindConfig.defaultPrompts.summarize,
           });
         }
-        if (data.study_notes_chunking) {
-          setChunkingDescription(data.study_notes_chunking);
-        }
+        const chunking = data.notes_chunking as string | undefined;
+        if (chunking) setChunkingDescription(chunking);
+
         setPromptsLoaded(true);
         setPromptsSaved(true);
       } catch {
@@ -130,7 +103,7 @@ export default function StudyNotesEditor({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [kindConfig]);
 
   const save = useCallback(async () => {
     if (!editorRef.current) return;
@@ -139,13 +112,13 @@ export default function StudyNotesEditor({
       await fetch(`/api/recordings/${recordingId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ studyNotes: editorRef.current.innerHTML }),
+        body: JSON.stringify({ [kindConfig.dbField]: editorRef.current.innerHTML }),
       });
       setSaved(true);
     } finally {
       setSaving(false);
     }
-  }, [recordingId]);
+  }, [recordingId, kindConfig.dbField]);
 
   function handleInput() {
     setSaved(false);
@@ -167,17 +140,17 @@ export default function StudyNotesEditor({
 
   function downloadHtml() {
     if (!editorRef.current) return;
-    const html = `<!doctype html><meta charset="utf-8"><title>Study notes</title>${editorRef.current.innerHTML}`;
+    const html = `<!doctype html><meta charset="utf-8"><title>${kindConfig.label}</title>${editorRef.current.innerHTML}`;
     const blob = new Blob([html], { type: "text/html" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `study-notes-${recordingId}.html`;
+    a.download = `${kindConfig.downloadPrefix}-${recordingId}.html`;
     a.click();
     URL.revokeObjectURL(url);
   }
 
-  function updatePrompt(key: keyof StudyNotesPrompts, value: string) {
+  function updatePrompt(key: keyof NotesPrompts, value: string) {
     setPrompts((p) => ({ ...p, [key]: value }));
     setPromptsSaved(false);
     setPromptsError(null);
@@ -190,7 +163,7 @@ export default function StudyNotesEditor({
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ study_notes_prompts: prompts }),
+        body: JSON.stringify({ [kindConfig.settingsField]: prompts }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error || "Failed to save prompts");
@@ -206,7 +179,7 @@ export default function StudyNotesEditor({
 
   async function resetPrompts() {
     const ok = window.confirm(
-      "Reset all study-notes prompts to the built-in defaults?"
+      `Reset all ${kindConfig.label.toLowerCase()} prompts to the built-in defaults?`
     );
     if (!ok) return;
     setPromptsSaving(true);
@@ -215,7 +188,7 @@ export default function StudyNotesEditor({
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reset_study_notes_prompts: true }),
+        body: JSON.stringify({ [kindConfig.resetFlag]: true }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error || "Failed to reset prompts");
@@ -230,45 +203,43 @@ export default function StudyNotesEditor({
     }
   }
 
-  async function generateStudyNotes() {
+  async function generateNotes() {
     if (generating) return;
 
     const existing = editorRef.current?.innerText?.trim() ?? "";
     if (existing) {
       const ok = window.confirm(
-        "This will replace the current study notes with AI-generated notes. Continue?"
+        `This will replace the current ${kindConfig.label.toLowerCase()} with AI-generated notes. Continue?`
       );
       if (!ok) return;
     }
 
     setGenerating(true);
     setGenerateError(null);
-    setGenerateStatus(
-      "Pipeline: sliding-window chunks → deep notes per chunk → master study guide…"
-    );
+    setGenerateStatus(`Pipeline: ${kindConfig.pipelineHint}…`);
     try {
       // Persist unsaved prompt edits before generate so they stick.
       if (!promptsSaved) {
         await savePrompts();
       }
       const res = await fetch(
-        `/api/recordings/${recordingId}/generate-study-notes`,
+        `/api/recordings/${recordingId}/${kindConfig.generateSlug}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ provider, prompts }),
         }
       );
-      const data = (await res.json()) as {
-        studyNotes?: string;
+      const data = (await res.json()) as Record<string, unknown> & {
         error?: string;
         chunkCount?: number;
       };
       if (!res.ok) {
-        throw new Error(data.error || "Failed to generate study notes");
+        throw new Error(data.error || `Failed to generate ${kindConfig.label.toLowerCase()}`);
       }
-      if (editorRef.current && data.studyNotes != null) {
-        editorRef.current.innerHTML = data.studyNotes;
+      const html = data[kindConfig.dbField] as string | undefined;
+      if (editorRef.current && html != null) {
+        editorRef.current.innerHTML = html;
         setSaved(true);
       }
       setGenerateStatus(
@@ -279,7 +250,7 @@ export default function StudyNotesEditor({
     } catch (err) {
       setGenerateStatus(null);
       setGenerateError(
-        err instanceof Error ? err.message : "Failed to generate study notes"
+        err instanceof Error ? err.message : `Failed to generate ${kindConfig.label.toLowerCase()}`
       );
     } finally {
       setGenerating(false);
@@ -293,6 +264,15 @@ export default function StudyNotesEditor({
     "block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 leading-relaxed shadow-sm " +
     "placeholder:text-slate-400 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-300 " +
     "resize-y min-h-[6rem]";
+
+  const promptFieldMeta: Record<
+    keyof NotesPrompts,
+    { label: string; hint: string }
+  > = {
+    system: { label: "System prompt", hint: "Shared instructions for all LLM steps" },
+    notes: { label: "Per-chunk notes prompt", hint: kindConfig.notesFieldHint },
+    summarize: { label: "Master summary prompt", hint: kindConfig.summarizeFieldHint },
+  };
 
   return (
     <div
@@ -335,11 +315,11 @@ export default function StudyNotesEditor({
       </div>
 
       <div className="flex items-center gap-2 shrink-0 flex-wrap">
-        <label className="sr-only" htmlFor={`ollama-provider-${recordingId}`}>
+        <label className="sr-only" htmlFor={`ollama-provider-${kindConfig.kind}-${recordingId}`}>
           Ollama provider
         </label>
         <select
-          id={`ollama-provider-${recordingId}`}
+          id={`ollama-provider-${kindConfig.kind}-${recordingId}`}
           value={provider}
           onChange={(e) => setProvider(e.target.value as OllamaProvider)}
           disabled={generating}
@@ -350,16 +330,16 @@ export default function StudyNotesEditor({
         </select>
         <button
           type="button"
-          onClick={generateStudyNotes}
+          onClick={generateNotes}
           disabled={generating || !hasTranscript}
           title={
             !hasTranscript
-              ? "Transcript required before generating study notes"
-              : "Sliding-window chunks → deep per-chunk notes → master study guide"
+              ? "Transcript required before generating"
+              : kindConfig.pipelineHint
           }
           className="text-xs font-semibold px-3 py-1.5 rounded-md border border-violet-200 text-violet-700 bg-violet-50 hover:bg-violet-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {generating ? "Generating…" : "Generate study notes"}
+          {generating ? "Generating…" : kindConfig.generateButtonLabel}
         </button>
         <button
           type="button"
@@ -427,25 +407,24 @@ export default function StudyNotesEditor({
             </p>
           </div>
 
-          {PROMPT_FIELDS.map((field) => {
-            const id = `prompt-${field.key}-${recordingId}`;
+          {PROMPT_FIELD_KEYS.map((key) => {
+            const meta = promptFieldMeta[key];
+            const id = `prompt-${kindConfig.kind}-${key}-${recordingId}`;
             return (
-              <div key={field.key} className="space-y-1.5">
+              <div key={key} className="space-y-1.5">
                 <label htmlFor={id} className="block text-sm font-medium text-slate-700">
-                  {field.label}
+                  {meta.label}
                 </label>
-                <p className="text-xs text-slate-400">{field.hint}</p>
+                <p className="text-xs text-slate-400">{meta.hint}</p>
                 <textarea
                   id={id}
-                  name={field.key}
-                  value={prompts[field.key]}
-                  onChange={(e) => updatePrompt(field.key, e.target.value)}
+                  name={key}
+                  value={prompts[key]}
+                  onChange={(e) => updatePrompt(key, e.target.value)}
                   onInput={(e) =>
-                    updatePrompt(field.key, (e.target as HTMLTextAreaElement).value)
+                    updatePrompt(key, (e.target as HTMLTextAreaElement).value)
                   }
-                  readOnly={false}
-                  disabled={false}
-                  rows={field.key === "system" ? 6 : 10}
+                  rows={key === "system" ? 6 : 10}
                   spellCheck
                   className={promptFieldClass}
                 />
@@ -467,7 +446,7 @@ export default function StudyNotesEditor({
         suppressContentEditableWarning
         onInput={handleInput}
         onBlur={handleBlur}
-        data-placeholder="Write or paste study notes here… or generate them from the transcript"
+        data-placeholder={kindConfig.placeholder}
         className={`study-notes-editor w-full rounded-xl border border-slate-200 p-4 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-transparent bg-white overflow-auto ${
           fillHeight ? "flex-1 min-h-[12rem]" : "min-h-[24rem]"
         } ${generating ? "opacity-60 pointer-events-none" : ""}`}
