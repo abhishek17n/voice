@@ -3,6 +3,11 @@ node_modules
 .env
 .env.local
 data
-
 secrets
+letterly
+letterly1
+backups
+.git
+*.bak*
+tsconfig.tsbuildinfo
 
