@@ -16,7 +16,7 @@ import {
 export const dynamic = "force-dynamic";
 export const maxDuration = 600;
 
-const CONFIG = NOTES_KIND_CONFIGS.points;
+const CONFIG = NOTES_KIND_CONFIGS.actions;
 const PROVIDERS = new Set<OllamaProvider>(["cloud", "gcp"]);
 
 export async function POST(
@@ -84,7 +84,8 @@ export async function POST(
     const { html, model, chunkCount } = await generateNotesFromTranscript(
       provider,
       transcript,
-      prompts
+      prompts,
+      CONFIG.pipeline
     );
 
     const updated = await prisma.recording.update({
@@ -108,9 +109,9 @@ export async function POST(
         { status: err.status }
       );
     }
-    console.error("generate-key-points failed:", err);
+    console.error("generate-key-points (list of actions) failed:", err);
     return NextResponse.json(
-      { error: "Failed to generate key points" },
+      { error: "Failed to generate list of actions" },
       { status: 500 }
     );
   }

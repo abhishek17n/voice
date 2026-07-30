@@ -84,7 +84,8 @@ export async function POST(
     const { html, model, chunkCount } = await generateNotesFromTranscript(
       provider,
       transcript,
-      prompts
+      prompts,
+      CONFIG.pipeline
     );
 
     const updated = await prisma.recording.update({

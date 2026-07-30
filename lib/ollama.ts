@@ -3,10 +3,18 @@ import { promisify } from "util";
 import { chunkTranscriptSlidingWindow } from "@/lib/chunk-transcript";
 import {
   applyPromptTemplate,
-  assembleStudyNotesDocument,
+  assembleNotesDocument,
   type StudyNotesPrompts,
   DEFAULT_STUDY_NOTES_PROMPTS,
+  STUDY_DOCUMENT_LAYOUT,
 } from "@/lib/study-notes-prompts";
+import type { NotesPipelineOptions } from "@/lib/notes-kinds";
+
+const DEFAULT_PIPELINE: NotesPipelineOptions = {
+  mode: "study-guide",
+  skipSummarizeWhenSingleChunk: false,
+  documentLayout: STUDY_DOCUMENT_LAYOUT,
+};
 
 const execFileAsync = promisify(execFile);
 
@@ -334,17 +342,18 @@ export function toStudyNotesHtml(raw: string): string {
 }
 
 /**
- * Multi-step notes generation, shared by every notes "kind" (study notes,
- * meeting notes, list-of-points, …) — only the prompts differ:
+ * Multi-step notes generation. Shared loop; kind-specific behavior via
+ * prompts + NotesPipelineOptions (mode, single-chunk skip, document layout):
  * 1) sentence-aware sliding window with overlap (code, no LLM)
- * 2) deep structured notes per chunk (LLM)
- * 3) master synthesis (LLM)
- * Output: master section + individual chunk note sections in one HTML document.
+ * 2) per-chunk extract / notes (LLM) — purpose set by prompts
+ * 3) master merge (LLM) — skipped for meeting/actions when only one chunk
+ * Output: kind-labeled master section + optional per-chunk appendix.
  */
 export async function generateNotesFromTranscript(
   provider: OllamaProvider,
   transcript: string,
-  prompts: StudyNotesPrompts = DEFAULT_STUDY_NOTES_PROMPTS
+  prompts: StudyNotesPrompts = DEFAULT_STUDY_NOTES_PROMPTS,
+  pipeline: NotesPipelineOptions = DEFAULT_PIPELINE
 ): Promise<{ html: string; model: string; chunkCount: number }> {
   const config = resolveOllamaConfig(provider);
   const system = prompts.system;
@@ -356,8 +365,8 @@ export async function generateNotesFromTranscript(
     throw new OllamaRequestError("Transcript is empty after chunking.", 400);
   }
 
-  // Step 2: deep study notes for each chunk. Paced to avoid tripping rate
-  // limits on sequential calls to the same provider.
+  // Step 2: per-chunk extraction (study depth / meeting structure / point list).
+  // Paced to avoid tripping rate limits on sequential provider calls.
   const chunkNoteParts: Array<{ index: number; title: string; html: string }> =
     [];
   for (let i = 0; i < chunks.length; i++) {
@@ -380,29 +389,67 @@ export async function generateNotesFromTranscript(
     }
   }
 
-  const combinedNotes = chunkNoteParts
-    .map(
-      (c) =>
-        `<section data-chunk="${c.index}" data-title="${c.title.replace(/"/g, "&quot;")}">\n${c.html}\n</section>`
-    )
-    .join("\n\n");
+  // Step 3: master merge — or reuse sole chunk when the kind opts out of
+  // a redundant synthesize call (meeting-minutes / action-list).
+  let masterHtml: string;
+  const skipSummarize =
+    pipeline.skipSummarizeWhenSingleChunk && chunkNoteParts.length === 1;
 
-  // Step 3: master study guide from all chunk notes
-  const summarizePrompt = applyPromptTemplate(prompts.summarize, {
-    chunk_notes: combinedNotes,
-    transcript,
-  });
-  const summaryRaw = await ollamaChat(config, summarizePrompt, chatOpts);
-  const masterHtml = toStudyNotesHtml(summaryRaw);
+  if (skipSummarize) {
+    masterHtml = promoteSingleChunkToMaster(
+      chunkNoteParts[0].html,
+      pipeline.mode
+    );
+  } else {
+    const combinedNotes = chunkNoteParts
+      .map(
+        (c) =>
+          `<section data-chunk="${c.index}" data-title="${c.title.replace(/"/g, "&quot;")}">\n${c.html}\n</section>`
+      )
+      .join("\n\n");
+
+    const summarizePrompt = applyPromptTemplate(prompts.summarize, {
+      chunk_notes: combinedNotes,
+      transcript,
+    });
+    const summaryRaw = await ollamaChat(config, summarizePrompt, chatOpts);
+    masterHtml = toStudyNotesHtml(summaryRaw);
+  }
 
   return {
-    html: assembleStudyNotesDocument({
+    html: assembleNotesDocument({
       masterHtml,
       chunkNotes: chunkNoteParts,
+      layout: pipeline.documentLayout,
     }),
     model: config.model,
     chunkCount: chunks.length,
   };
+}
+
+/**
+ * When we skip the merge LLM for a single window, retitle the chunk heading
+ * to the kind's master title so the top of the doc still reads correctly.
+ */
+function promoteSingleChunkToMaster(
+  chunkHtml: string,
+  mode: NotesPipelineOptions["mode"]
+): string {
+  const masterTitle =
+    mode === "meeting-minutes"
+      ? "Master meeting minutes"
+      : mode === "action-list"
+        ? "List of actions"
+        : "Master study guide";
+
+  // Replace first Chunk N: … heading if present; otherwise prefix a master h2.
+  if (/<h2[^>]*>\s*Chunk\s+\d+/i.test(chunkHtml)) {
+    return chunkHtml.replace(
+      /<h2([^>]*)>\s*Chunk\s+\d+\s*:[^<]*<\/h2>/i,
+      `<h2$1>${masterTitle}</h2>`
+    );
+  }
+  return `<h2>${masterTitle}</h2>\n${chunkHtml}`;
 }
 
 /** @deprecated use generateNotesFromTranscript — kept as an alias so existing imports keep working. */

@@ -269,9 +269,33 @@ export default function NotesEditor({
     keyof NotesPrompts,
     { label: string; hint: string }
   > = {
-    system: { label: "System prompt", hint: "Shared instructions for all LLM steps" },
-    notes: { label: "Per-chunk notes prompt", hint: kindConfig.notesFieldHint },
-    summarize: { label: "Master summary prompt", hint: kindConfig.summarizeFieldHint },
+    system: {
+      label:
+        kindConfig.kind === "study"
+          ? "System (tutor / study notes)"
+          : kindConfig.kind === "meeting"
+            ? "System (meeting minutes)"
+            : "System (list of actions)",
+      hint: "Role + hard bans that keep this product separate from the other two",
+    },
+    notes: {
+      label:
+        kindConfig.kind === "study"
+          ? "Per-window teaching notes"
+          : kindConfig.kind === "meeting"
+            ? "Per-window minutes extract"
+            : "Per-window action extract",
+      hint: kindConfig.notesFieldHint,
+    },
+    summarize: {
+      label:
+        kindConfig.kind === "study"
+          ? "Master study guide"
+          : kindConfig.kind === "meeting"
+            ? "Master minutes consolidate"
+            : "Master action list (dedupe)",
+      hint: kindConfig.summarizeFieldHint,
+    },
   };
 
   return (
@@ -397,7 +421,8 @@ export default function NotesEditor({
 
           <p className="text-xs text-slate-500 leading-relaxed">
             Type freely in the boxes below. Chunking is automatic (sentence window + overlap);
-            only these prompts are sent to the model.
+            only these prompts are sent to the model.{" "}
+            <span className="text-slate-600">{kindConfig.pipelineHint}</span>
           </p>
 
           <div className="space-y-1">

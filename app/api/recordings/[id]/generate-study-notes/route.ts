@@ -1,21 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import {
-  generateStudyNotesFromTranscript,
+  generateNotesFromTranscript,
   OllamaConfigError,
   OllamaRequestError,
   type OllamaProvider,
 } from "@/lib/ollama";
 import {
-  PROMPT_SETTING_KEYS,
-  promptsFromSettingsMap,
-  validatePromptsPatch,
-  type StudyNotesPrompts,
-} from "@/lib/study-notes-prompts";
+  NOTES_KIND_CONFIGS,
+  promptsFromSettingsMapForKind,
+  validatePromptsPatchForKind,
+  type NotesPrompts,
+} from "@/lib/notes-kinds";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 600;
 
+const CONFIG = NOTES_KIND_CONFIGS.study;
 const PROVIDERS = new Set<OllamaProvider>(["cloud", "gcp"]);
 
 export async function POST(
@@ -24,7 +25,7 @@ export async function POST(
 ) {
   let body: {
     provider?: string;
-    prompts?: Partial<StudyNotesPrompts>;
+    prompts?: Partial<NotesPrompts>;
   } = {};
   try {
     body = await req.json();
@@ -58,18 +59,21 @@ export async function POST(
     );
   }
 
-  const settingKeys = Object.values(PROMPT_SETTING_KEYS);
+  const settingKeys = Object.values(CONFIG.settingKeys);
   const settingsRows = await prisma.setting.findMany({
     where: { key: { in: settingKeys } },
   });
   const settingsMap = Object.fromEntries(
     settingsRows.map((s) => [s.key, s.value])
   );
-  let prompts = promptsFromSettingsMap(settingsMap);
+  let prompts = promptsFromSettingsMapForKind(settingsMap, CONFIG);
 
   // Optional one-off overrides from the editor (not persisted unless saved via settings).
   if (body.prompts && typeof body.prompts === "object") {
-    const result = validatePromptsPatch(body.prompts as Record<string, unknown>);
+    const result = validatePromptsPatchForKind(
+      body.prompts as Record<string, unknown>,
+      CONFIG
+    );
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: 400 });
     }
@@ -77,10 +81,11 @@ export async function POST(
   }
 
   try {
-    const { html, model, chunkCount } = await generateStudyNotesFromTranscript(
+    const { html, model, chunkCount } = await generateNotesFromTranscript(
       provider,
       transcript,
-      prompts
+      prompts,
+      CONFIG.pipeline
     );
 
     const updated = await prisma.recording.update({

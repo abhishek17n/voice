@@ -5,13 +5,13 @@ import TranscriptEditor from "@/components/TranscriptEditor";
 import NotesEditor from "@/components/NotesEditor";
 import { NOTES_KIND_CONFIGS } from "@/lib/notes-kinds";
 
-type Tab = "transcript" | "study" | "meeting" | "points" | "split";
+type Tab = "transcript" | "study" | "meeting" | "actions" | "split";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "transcript", label: "Transcript" },
   { id: "study", label: NOTES_KIND_CONFIGS.study.label },
   { id: "meeting", label: NOTES_KIND_CONFIGS.meeting.label },
-  { id: "points", label: NOTES_KIND_CONFIGS.points.label },
+  { id: "actions", label: NOTES_KIND_CONFIGS.actions.label },
   { id: "split", label: "Side by side" },
 ];
 
@@ -136,13 +136,13 @@ export default function NotesTabs({
         </section>
       )}
 
-      {tab === "points" && (
+      {tab === "actions" && (
         <section
           role="tabpanel"
           className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
         >
           <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
-            {NOTES_KIND_CONFIGS.points.label}
+            {NOTES_KIND_CONFIGS.actions.label}
           </p>
           <div className="flex-1 min-h-0 flex flex-col">
             <NotesEditor
@@ -150,7 +150,7 @@ export default function NotesTabs({
               initialHtml={keyPoints}
               fillHeight
               hasTranscript={hasTranscript}
-              kindConfig={NOTES_KIND_CONFIGS.points}
+              kindConfig={NOTES_KIND_CONFIGS.actions}
             />
           </div>
         </section>

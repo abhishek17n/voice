@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Nested object per kind: { study_notes_prompts: { system, notes, summarize } },
-  // { meeting_notes_prompts: {...} }, { key_points_prompts: {...} }.
+  // { meeting_notes_prompts: {...} }, { action_list_prompts: {...} }.
   // (Chunking is code — not a prompt — so it has no setting.)
   for (const kind of NOTES_KIND_LIST) {
     const config = NOTES_KIND_CONFIGS[kind];
