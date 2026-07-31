@@ -18,10 +18,13 @@ model Recording {
   duration     Int
   filename     String
   transcript   String?
-  studyNotes   String?
-  meetingNotes String?
-  keyPoints    String?
-  status       String   @default("PENDING")
+  studyNotes       String?
+  meetingNotes     String?
+  keyPoints        String?
+  structuredNotes  String?
+  detailedSummary  String?
+  shortSummary     String?
+  status           String   @default("PENDING")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }

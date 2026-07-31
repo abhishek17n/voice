@@ -29,6 +29,9 @@ export async function PATCH(
     "studyNotes",
     "meetingNotes",
     "keyPoints",
+    "structuredNotes",
+    "detailedSummary",
+    "shortSummary",
   ] as const;
   const data: Record<string, string> = {};
   for (const key of allowed) {

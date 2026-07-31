@@ -4,6 +4,7 @@ import { chunkTranscriptSlidingWindow } from "@/lib/chunk-transcript";
 import {
   applyPromptTemplate,
   assembleNotesDocument,
+  stripChunkResidueFromMaster,
   type StudyNotesPrompts,
   DEFAULT_STUDY_NOTES_PROMPTS,
   STUDY_DOCUMENT_LAYOUT,
@@ -302,7 +303,7 @@ export function toStudyNotesHtml(raw: string): string {
     return content;
   }
 
-  // Plain text / light markdown → simple HTML
+  // Plain text / light markdown → simple HTML (including GFM tables)
   const escaped = content
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -311,6 +312,7 @@ export function toStudyNotesHtml(raw: string): string {
   const lines = escaped.split(/\n/);
   const blocks: string[] = [];
   let listItems: string[] = [];
+  let tableRows: string[][] = [];
 
   const flushList = () => {
     if (listItems.length) {
@@ -319,9 +321,42 @@ export function toStudyNotesHtml(raw: string): string {
     }
   };
 
+  const flushTable = () => {
+    if (!tableRows.length) return;
+    // Drop markdown separator rows (|---|---|)
+    const rows = tableRows.filter(
+      (cells) => !cells.every((c) => /^[\s:-]+$/.test(c))
+    );
+    if (!rows.length) {
+      tableRows = [];
+      return;
+    }
+    const [header, ...body] = rows;
+    const thead = `<thead><tr>${header
+      .map((c) => `<th>${c.trim()}</th>`)
+      .join("")}</tr></thead>`;
+    const tbody = body.length
+      ? `<tbody>${body
+          .map(
+            (r) =>
+              `<tr>${r.map((c) => `<td>${c.trim()}</td>`).join("")}</tr>`
+          )
+          .join("")}</tbody>`
+      : "";
+    blocks.push(`<table>${thead}${tbody}</table>`);
+    tableRows = [];
+  };
+
   for (const line of lines) {
     const heading = line.match(/^(#{1,3})\s+(.+)$/);
     const bullet = line.match(/^[-*•]\s+(.+)$/);
+    const tableRow = line.match(/^\|(.+)\|$/);
+    if (tableRow) {
+      flushList();
+      tableRows.push(tableRow[1].split("|").map((c) => c.trim()));
+      continue;
+    }
+    if (tableRows.length) flushTable();
     if (heading) {
       flushList();
       const level = Math.min(heading[1].length + 1, 3); // # → h2, ## → h3
@@ -337,6 +372,7 @@ export function toStudyNotesHtml(raw: string): string {
     }
   }
   flushList();
+  flushTable();
 
   return blocks.join("") || `<p>${escaped}</p>`;
 }
@@ -346,8 +382,8 @@ export function toStudyNotesHtml(raw: string): string {
  * prompts + NotesPipelineOptions (mode, single-chunk skip, document layout):
  * 1) sentence-aware sliding window with overlap (code, no LLM)
  * 2) per-chunk extract / notes (LLM) — purpose set by prompts
- * 3) master merge (LLM) — skipped for meeting/actions when only one chunk
- * Output: kind-labeled master section + optional per-chunk appendix.
+ * 3) master merge (LLM) — skipped for actions when only one chunk; meeting always merges
+ * Output: kind-labeled master section; optional per-chunk appendix only if layout allows.
  */
 export async function generateNotesFromTranscript(
   provider: OllamaProvider,
@@ -359,14 +395,19 @@ export async function generateNotesFromTranscript(
   const system = prompts.system;
   const chatOpts = { system, timeoutMs: 180_000 };
 
-  // Step 1: sentence-aware sliding window with overlap (no ML / embeddings)
-  const chunks = chunkTranscriptSlidingWindow(transcript);
+  // Step 1: sentence-aware sliding window with overlap (no ML / embeddings).
+  // Kind may override window size (e.g. meeting minutes use larger windows).
+  const chunks = chunkTranscriptSlidingWindow(
+    transcript,
+    pipeline.chunkOptions
+  );
   if (chunks.length === 0) {
     throw new OllamaRequestError("Transcript is empty after chunking.", 400);
   }
 
-  // Step 2: per-chunk extraction (study depth / meeting structure / point list).
+  // Step 2: per-chunk extraction (study depth / meeting structure / actions).
   // Paced to avoid tripping rate limits on sequential provider calls.
+  // These extracts are intermediate; meeting minutes never surface them in the final HTML.
   const chunkNoteParts: Array<{ index: number; title: string; html: string }> =
     [];
   for (let i = 0; i < chunks.length; i++) {
@@ -390,7 +431,7 @@ export async function generateNotesFromTranscript(
   }
 
   // Step 3: master merge — or reuse sole chunk when the kind opts out of
-  // a redundant synthesize call (meeting-minutes / action-list).
+  // a redundant synthesize call (action-list only by default).
   let masterHtml: string;
   const skipSummarize =
     pipeline.skipSummarizeWhenSingleChunk && chunkNoteParts.length === 1;
@@ -401,25 +442,43 @@ export async function generateNotesFromTranscript(
       pipeline.mode
     );
   } else {
-    const combinedNotes = chunkNoteParts
-      .map(
-        (c) =>
-          `<section data-chunk="${c.index}" data-title="${c.title.replace(/"/g, "&quot;")}">\n${c.html}\n</section>`
-      )
-      .join("\n\n");
+    // Compact intermediate payload for the merger so it cannot easily
+    // re-emit a long chunk-by-chunk dump as the final document.
+    const combinedNotes =
+      pipeline.mode === "meeting-minutes"
+        ? chunkNoteParts
+            .map(
+              (c) =>
+                `<!-- window ${c.index}: ${c.title} -->\n${c.html}`
+            )
+            .join("\n\n")
+        : chunkNoteParts
+            .map(
+              (c) =>
+                `<section data-chunk="${c.index}" data-title="${c.title.replace(/"/g, "&quot;")}">\n${c.html}\n</section>`
+            )
+            .join("\n\n");
 
     const summarizePrompt = applyPromptTemplate(prompts.summarize, {
       chunk_notes: combinedNotes,
       transcript,
+      chunk_count: String(chunkNoteParts.length),
     });
     const summaryRaw = await ollamaChat(config, summarizePrompt, chatOpts);
     masterHtml = toStudyNotesHtml(summaryRaw);
   }
 
+  masterHtml = stripChunkResidueFromMaster(masterHtml);
+
+  // Meeting minutes: final user-facing doc is master only — drop window extracts.
+  const appendixChunks = pipeline.documentLayout.includePerChunkAppendix
+    ? chunkNoteParts
+    : [];
+
   return {
     html: assembleNotesDocument({
       masterHtml,
-      chunkNotes: chunkNoteParts,
+      chunkNotes: appendixChunks,
       layout: pipeline.documentLayout,
     }),
     model: config.model,
@@ -435,12 +494,23 @@ function promoteSingleChunkToMaster(
   chunkHtml: string,
   mode: NotesPipelineOptions["mode"]
 ): string {
+  // Action lists are "output only the list" — no master heading wrapper.
+  if (mode === "action-list") {
+    return chunkHtml
+      .replace(/<h2[^>]*>\s*Chunk\s+\d+\s*:[^<]*<\/h2>\s*/gi, "")
+      .trim();
+  }
+
   const masterTitle =
     mode === "meeting-minutes"
-      ? "Master meeting minutes"
-      : mode === "action-list"
-        ? "List of actions"
-        : "Master study guide";
+      ? "Meeting Minutes"
+      : mode === "structured-outline"
+        ? "Structured outline"
+        : mode === "detailed-summary"
+          ? "Detailed summary"
+          : mode === "short-summary"
+            ? "Short summary"
+            : "Master study guide";
 
   // Replace first Chunk N: … heading if present; otherwise prefix a master h2.
   if (/<h2[^>]*>\s*Chunk\s+\d+/i.test(chunkHtml)) {

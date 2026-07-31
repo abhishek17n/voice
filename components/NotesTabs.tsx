@@ -5,13 +5,24 @@ import TranscriptEditor from "@/components/TranscriptEditor";
 import NotesEditor from "@/components/NotesEditor";
 import { NOTES_KIND_CONFIGS } from "@/lib/notes-kinds";
 
-type Tab = "transcript" | "study" | "meeting" | "actions" | "split";
+type Tab =
+  | "transcript"
+  | "study"
+  | "meeting"
+  | "actions"
+  | "structured"
+  | "detailed"
+  | "short"
+  | "split";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "transcript", label: "Transcript" },
   { id: "study", label: NOTES_KIND_CONFIGS.study.label },
   { id: "meeting", label: NOTES_KIND_CONFIGS.meeting.label },
   { id: "actions", label: NOTES_KIND_CONFIGS.actions.label },
+  { id: "structured", label: NOTES_KIND_CONFIGS.structured.label },
+  { id: "detailed", label: NOTES_KIND_CONFIGS.detailed.label },
+  { id: "short", label: NOTES_KIND_CONFIGS.short.label },
   { id: "split", label: "Side by side" },
 ];
 
@@ -21,12 +32,18 @@ export default function NotesTabs({
   studyNotes,
   meetingNotes,
   keyPoints,
+  structuredNotes,
+  detailedSummary,
+  shortSummary,
 }: {
   recordingId: string;
   transcript: string;
   studyNotes: string;
   meetingNotes: string;
   keyPoints: string;
+  structuredNotes: string;
+  detailedSummary: string;
+  shortSummary: string;
 }) {
   const [tab, setTab] = useState<Tab>("split");
   const hasTranscript = Boolean(transcript?.trim());
@@ -151,6 +168,66 @@ export default function NotesTabs({
               fillHeight
               hasTranscript={hasTranscript}
               kindConfig={NOTES_KIND_CONFIGS.actions}
+            />
+          </div>
+        </section>
+      )}
+
+      {tab === "structured" && (
+        <section
+          role="tabpanel"
+          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
+        >
+          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
+            {NOTES_KIND_CONFIGS.structured.label}
+          </p>
+          <div className="flex-1 min-h-0 flex flex-col">
+            <NotesEditor
+              recordingId={recordingId}
+              initialHtml={structuredNotes}
+              fillHeight
+              hasTranscript={hasTranscript}
+              kindConfig={NOTES_KIND_CONFIGS.structured}
+            />
+          </div>
+        </section>
+      )}
+
+      {tab === "detailed" && (
+        <section
+          role="tabpanel"
+          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
+        >
+          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
+            {NOTES_KIND_CONFIGS.detailed.label}
+          </p>
+          <div className="flex-1 min-h-0 flex flex-col">
+            <NotesEditor
+              recordingId={recordingId}
+              initialHtml={detailedSummary}
+              fillHeight
+              hasTranscript={hasTranscript}
+              kindConfig={NOTES_KIND_CONFIGS.detailed}
+            />
+          </div>
+        </section>
+      )}
+
+      {tab === "short" && (
+        <section
+          role="tabpanel"
+          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
+        >
+          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
+            {NOTES_KIND_CONFIGS.short.label}
+          </p>
+          <div className="flex-1 min-h-0 flex flex-col">
+            <NotesEditor
+              recordingId={recordingId}
+              initialHtml={shortSummary}
+              fillHeight
+              hasTranscript={hasTranscript}
+              kindConfig={NOTES_KIND_CONFIGS.short}
             />
           </div>
         </section>

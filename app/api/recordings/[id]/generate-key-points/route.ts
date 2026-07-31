@@ -6,12 +6,7 @@ import {
   OllamaRequestError,
   type OllamaProvider,
 } from "@/lib/ollama";
-import {
-  NOTES_KIND_CONFIGS,
-  promptsFromSettingsMapForKind,
-  validatePromptsPatchForKind,
-  type NotesPrompts,
-} from "@/lib/notes-kinds";
+import { NOTES_KIND_CONFIGS } from "@/lib/notes-kinds";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 600;
@@ -23,10 +18,7 @@ export async function POST(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
-  let body: {
-    provider?: string;
-    prompts?: Partial<NotesPrompts>;
-  } = {};
+  let body: { provider?: string } = {};
   try {
     body = await req.json();
   } catch {
@@ -59,32 +51,11 @@ export async function POST(
     );
   }
 
-  const settingKeys = Object.values(CONFIG.settingKeys);
-  const settingsRows = await prisma.setting.findMany({
-    where: { key: { in: settingKeys } },
-  });
-  const settingsMap = Object.fromEntries(
-    settingsRows.map((s) => [s.key, s.value])
-  );
-  let prompts = promptsFromSettingsMapForKind(settingsMap, CONFIG);
-
-  // Optional one-off overrides from the editor (not persisted unless saved via settings).
-  if (body.prompts && typeof body.prompts === "object") {
-    const result = validatePromptsPatchForKind(
-      body.prompts as Record<string, unknown>,
-      CONFIG
-    );
-    if (!result.ok) {
-      return NextResponse.json({ error: result.error }, { status: 400 });
-    }
-    prompts = { ...prompts, ...result.patch };
-  }
-
   try {
     const { html, model, chunkCount } = await generateNotesFromTranscript(
       provider,
       transcript,
-      prompts,
+      CONFIG.defaultPrompts,
       CONFIG.pipeline
     );
 

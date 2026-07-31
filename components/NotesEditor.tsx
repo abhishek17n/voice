@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, useRef, useCallback, useEffect } from "react";
-import { CHUNKING_METHOD_DESCRIPTION } from "@/lib/study-notes-prompts";
-import type { NotesKindConfig, NotesPrompts } from "@/lib/notes-kinds";
+import { useState, useRef, useCallback } from "react";
+import type { NotesKindConfig } from "@/lib/notes-kinds";
 
 type OllamaProvider = "cloud" | "gcp";
 
@@ -27,8 +26,6 @@ function toDisplayHtml(value: string): string {
   return div.innerHTML.split("\n").join("<br>");
 }
 
-const PROMPT_FIELD_KEYS: (keyof NotesPrompts)[] = ["system", "notes", "summarize"];
-
 export default function NotesEditor({
   recordingId,
   initialHtml,
@@ -45,17 +42,6 @@ export default function NotesEditor({
   const [generateError, setGenerateError] = useState<string | null>(null);
   const [generateStatus, setGenerateStatus] = useState<string | null>(null);
 
-  const [showPrompts, setShowPrompts] = useState(false);
-  const [prompts, setPrompts] = useState<NotesPrompts>(kindConfig.defaultPrompts);
-  const [defaults, setDefaults] = useState<NotesPrompts>(kindConfig.defaultPrompts);
-  const [promptsLoaded, setPromptsLoaded] = useState(false);
-  const [promptsSaving, setPromptsSaving] = useState(false);
-  const [promptsSaved, setPromptsSaved] = useState(true);
-  const [promptsError, setPromptsError] = useState<string | null>(null);
-  const [chunkingDescription, setChunkingDescription] = useState(
-    CHUNKING_METHOD_DESCRIPTION
-  );
-
   const setEditorRef = useCallback(
     (node: HTMLDivElement | null) => {
       editorRef.current = node;
@@ -66,44 +52,6 @@ export default function NotesEditor({
     },
     [initialHtml]
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/settings");
-        if (!res.ok) return;
-        const data = (await res.json()) as Record<string, unknown>;
-        if (cancelled) return;
-        const kindDefaults = data[kindConfig.settingsDefaultsField] as
-          | NotesPrompts
-          | undefined;
-        if (kindDefaults) setDefaults(kindDefaults);
-
-        const kindPrompts = data[kindConfig.settingsField] as
-          | (NotesPrompts & { chunk?: string })
-          | undefined;
-        if (kindPrompts) {
-          const { system, notes, summarize } = kindPrompts;
-          setPrompts({
-            system: system || kindConfig.defaultPrompts.system,
-            notes: notes || kindConfig.defaultPrompts.notes,
-            summarize: summarize || kindConfig.defaultPrompts.summarize,
-          });
-        }
-        const chunking = data.notes_chunking as string | undefined;
-        if (chunking) setChunkingDescription(chunking);
-
-        setPromptsLoaded(true);
-        setPromptsSaved(true);
-      } catch {
-        if (!cancelled) setPromptsLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [kindConfig]);
 
   const save = useCallback(async () => {
     if (!editorRef.current) return;
@@ -150,59 +98,6 @@ export default function NotesEditor({
     URL.revokeObjectURL(url);
   }
 
-  function updatePrompt(key: keyof NotesPrompts, value: string) {
-    setPrompts((p) => ({ ...p, [key]: value }));
-    setPromptsSaved(false);
-    setPromptsError(null);
-  }
-
-  async function savePrompts() {
-    setPromptsSaving(true);
-    setPromptsError(null);
-    try {
-      const res = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [kindConfig.settingsField]: prompts }),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error || "Failed to save prompts");
-      setPromptsSaved(true);
-    } catch (err) {
-      setPromptsError(
-        err instanceof Error ? err.message : "Failed to save prompts"
-      );
-    } finally {
-      setPromptsSaving(false);
-    }
-  }
-
-  async function resetPrompts() {
-    const ok = window.confirm(
-      `Reset all ${kindConfig.label.toLowerCase()} prompts to the built-in defaults?`
-    );
-    if (!ok) return;
-    setPromptsSaving(true);
-    setPromptsError(null);
-    try {
-      const res = await fetch("/api/settings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ [kindConfig.resetFlag]: true }),
-      });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error || "Failed to reset prompts");
-      setPrompts(defaults);
-      setPromptsSaved(true);
-    } catch (err) {
-      setPromptsError(
-        err instanceof Error ? err.message : "Failed to reset prompts"
-      );
-    } finally {
-      setPromptsSaving(false);
-    }
-  }
-
   async function generateNotes() {
     if (generating) return;
 
@@ -216,18 +111,14 @@ export default function NotesEditor({
 
     setGenerating(true);
     setGenerateError(null);
-    setGenerateStatus(`Pipeline: ${kindConfig.pipelineHint}…`);
+    setGenerateStatus(`Generating ${kindConfig.label.toLowerCase()}…`);
     try {
-      // Persist unsaved prompt edits before generate so they stick.
-      if (!promptsSaved) {
-        await savePrompts();
-      }
       const res = await fetch(
         `/api/recordings/${recordingId}/${kindConfig.generateSlug}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ provider, prompts }),
+          body: JSON.stringify({ provider }),
         }
       );
       const data = (await res.json()) as Record<string, unknown> & {
@@ -235,7 +126,9 @@ export default function NotesEditor({
         chunkCount?: number;
       };
       if (!res.ok) {
-        throw new Error(data.error || `Failed to generate ${kindConfig.label.toLowerCase()}`);
+        throw new Error(
+          data.error || `Failed to generate ${kindConfig.label.toLowerCase()}`
+        );
       }
       const html = data[kindConfig.dbField] as string | undefined;
       if (editorRef.current && html != null) {
@@ -250,7 +143,9 @@ export default function NotesEditor({
     } catch (err) {
       setGenerateStatus(null);
       setGenerateError(
-        err instanceof Error ? err.message : `Failed to generate ${kindConfig.label.toLowerCase()}`
+        err instanceof Error
+          ? err.message
+          : `Failed to generate ${kindConfig.label.toLowerCase()}`
       );
     } finally {
       setGenerating(false);
@@ -259,44 +154,6 @@ export default function NotesEditor({
 
   const toolBtn =
     "min-w-[1.75rem] text-xs font-semibold px-2 py-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors";
-
-  const promptFieldClass =
-    "block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 leading-relaxed shadow-sm " +
-    "placeholder:text-slate-400 focus:border-violet-400 focus:outline-none focus:ring-2 focus:ring-violet-300 " +
-    "resize-y min-h-[6rem]";
-
-  const promptFieldMeta: Record<
-    keyof NotesPrompts,
-    { label: string; hint: string }
-  > = {
-    system: {
-      label:
-        kindConfig.kind === "study"
-          ? "System (tutor / study notes)"
-          : kindConfig.kind === "meeting"
-            ? "System (meeting minutes)"
-            : "System (list of actions)",
-      hint: "Role + hard bans that keep this product separate from the other two",
-    },
-    notes: {
-      label:
-        kindConfig.kind === "study"
-          ? "Per-window teaching notes"
-          : kindConfig.kind === "meeting"
-            ? "Per-window minutes extract"
-            : "Per-window action extract",
-      hint: kindConfig.notesFieldHint,
-    },
-    summarize: {
-      label:
-        kindConfig.kind === "study"
-          ? "Master study guide"
-          : kindConfig.kind === "meeting"
-            ? "Master minutes consolidate"
-            : "Master action list (dedupe)",
-      hint: kindConfig.summarizeFieldHint,
-    },
-  };
 
   return (
     <div
@@ -365,17 +222,6 @@ export default function NotesEditor({
         >
           {generating ? "Generating…" : kindConfig.generateButtonLabel}
         </button>
-        <button
-          type="button"
-          onClick={() => setShowPrompts((v) => !v)}
-          className={`text-xs font-semibold px-3 py-1.5 rounded-md border transition-colors ${
-            showPrompts
-              ? "border-violet-300 bg-violet-100 text-violet-800"
-              : "border-slate-200 text-slate-600 hover:bg-slate-50"
-          }`}
-        >
-          {showPrompts ? "Hide prompts" : "Edit prompts"}
-        </button>
         {generateStatus && !generateError && (
           <span className="text-xs text-slate-500">{generateStatus}</span>
         )}
@@ -385,85 +231,6 @@ export default function NotesEditor({
           </span>
         )}
       </div>
-
-      {showPrompts && (
-        <div className="shrink-0 rounded-xl border border-slate-200 bg-white p-4 space-y-4 shadow-sm">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <p className="text-sm font-semibold text-slate-800">Edit prompts</p>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-slate-400">
-                {!promptsLoaded
-                  ? "Loading…"
-                  : promptsSaving
-                    ? "Saving…"
-                    : promptsSaved
-                      ? "Saved"
-                      : "Unsaved"}
-              </span>
-              <button
-                type="button"
-                onClick={resetPrompts}
-                disabled={promptsSaving}
-                className="text-xs font-semibold px-3 py-1.5 rounded-md border border-slate-200 text-slate-600 bg-white hover:bg-slate-50 disabled:opacity-50"
-              >
-                Reset defaults
-              </button>
-              <button
-                type="button"
-                onClick={savePrompts}
-                disabled={promptsSaving || promptsSaved}
-                className="text-xs font-semibold px-3 py-1.5 rounded-md bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50"
-              >
-                Save prompts
-              </button>
-            </div>
-          </div>
-
-          <p className="text-xs text-slate-500 leading-relaxed">
-            Type freely in the boxes below. Chunking is automatic (sentence window + overlap);
-            only these prompts are sent to the model.{" "}
-            <span className="text-slate-600">{kindConfig.pipelineHint}</span>
-          </p>
-
-          <div className="space-y-1">
-            <p className="text-sm font-medium text-slate-700">Chunking (info only)</p>
-            <p className="text-xs text-slate-500 whitespace-pre-wrap rounded-lg border border-dashed border-slate-200 bg-slate-50 px-3 py-2">
-              {chunkingDescription}
-            </p>
-          </div>
-
-          {PROMPT_FIELD_KEYS.map((key) => {
-            const meta = promptFieldMeta[key];
-            const id = `prompt-${kindConfig.kind}-${key}-${recordingId}`;
-            return (
-              <div key={key} className="space-y-1.5">
-                <label htmlFor={id} className="block text-sm font-medium text-slate-700">
-                  {meta.label}
-                </label>
-                <p className="text-xs text-slate-400">{meta.hint}</p>
-                <textarea
-                  id={id}
-                  name={key}
-                  value={prompts[key]}
-                  onChange={(e) => updatePrompt(key, e.target.value)}
-                  onInput={(e) =>
-                    updatePrompt(key, (e.target as HTMLTextAreaElement).value)
-                  }
-                  rows={key === "system" ? 6 : 10}
-                  spellCheck
-                  className={promptFieldClass}
-                />
-              </div>
-            );
-          })}
-
-          {promptsError && (
-            <p className="text-xs text-red-500" role="alert">
-              {promptsError}
-            </p>
-          )}
-        </div>
-      )}
 
       <div
         ref={setEditorRef}

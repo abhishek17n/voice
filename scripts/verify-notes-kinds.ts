@@ -32,47 +32,124 @@ const study = NOTES_KIND_CONFIGS.study;
 const meeting = NOTES_KIND_CONFIGS.meeting;
 const actions = NOTES_KIND_CONFIGS.actions;
 
-assert(NOTES_KIND_LIST.join(",") === "study,meeting,actions", "kind list order");
+assert(
+  NOTES_KIND_LIST.join(",") ===
+    "study,meeting,actions,structured,detailed,short",
+  "kind list order"
+);
+
+const structured = NOTES_KIND_CONFIGS.structured;
 
 assert(study.pipeline.mode === "study-guide", "study mode");
 assert(meeting.pipeline.mode === "meeting-minutes", "meeting mode");
 assert(actions.pipeline.mode === "action-list", "actions mode");
+assert(structured.pipeline.mode === "structured-outline", "structured mode");
 
 assert(study.pipeline.skipSummarizeWhenSingleChunk === false, "study always summarizes");
-assert(meeting.pipeline.skipSummarizeWhenSingleChunk === true, "meeting skips single-chunk summarize");
+assert(meeting.pipeline.skipSummarizeWhenSingleChunk === false, "meeting always consolidates");
 assert(actions.pipeline.skipSummarizeWhenSingleChunk === true, "actions skips single-chunk summarize");
+assert(
+  structured.pipeline.skipSummarizeWhenSingleChunk === true,
+  "structured skips single-chunk summarize"
+);
 
 assert(study.label === "Study notes", "study label");
 assert(meeting.label === "Meeting minutes", "meeting label");
 assert(actions.label === "List of actions", "actions label");
+assert(structured.label === "Structured", "structured label");
+const detailed = NOTES_KIND_CONFIGS.detailed;
+assert(detailed.label === "Detailed summary", "detailed label");
+assert(detailed.pipeline.mode === "detailed-summary", "detailed mode");
+assert(
+  detailed.pipeline.documentLayout.includePerChunkAppendix === false,
+  "detailed omits per-chunk appendix"
+);
+assert(
+  /detailed summary/i.test(detailed.defaultPrompts.notes),
+  "detailed notes prompt"
+);
+assert(
+  /Do not over-summarize/i.test(detailed.defaultPrompts.notes),
+  "detailed keeps depth"
+);
+assert(
+  /hierarchical structure/i.test(structured.defaultPrompts.system) ||
+    /hierarchical/i.test(structured.defaultPrompts.notes),
+  "structured prompt is hierarchical rewrite"
+);
+assert(
+  /do not summarize aggressively/i.test(structured.defaultPrompts.notes),
+  "structured preserves detail"
+);
 
 assert(study.pipeline.documentLayout.formatId === "study-guide-v2", "study format id");
-assert(meeting.pipeline.documentLayout.formatId === "meeting-minutes-v2", "meeting format id");
-assert(actions.pipeline.documentLayout.formatId === "action-list-v2", "actions format id");
+assert(meeting.pipeline.documentLayout.formatId === "meeting-minutes-v4", "meeting format id");
+assert(
+  meeting.pipeline.documentLayout.includePerChunkAppendix === false,
+  "meeting omits per-chunk appendix"
+);
+assert(
+  (meeting.pipeline.chunkOptions?.targetChars ?? 0) >= 10_000,
+  "meeting uses larger windows"
+);
+assert(
+  /Meeting Minutes Generator/i.test(meeting.defaultPrompts.system),
+  "meeting uses Meeting Minutes Generator system prompt"
+);
+assert(
+  /Action Items/i.test(meeting.defaultPrompts.summarize) &&
+    /table/i.test(meeting.defaultPrompts.summarize),
+  "meeting master requires action items table"
+);
+assert(actions.pipeline.documentLayout.formatId === "action-list-v3", "actions format id");
+assert(
+  actions.pipeline.documentLayout.includePerChunkAppendix === false,
+  "actions omits per-chunk appendix"
+);
 
 const formats = new Set(
   NOTES_KIND_LIST.map((k) => NOTES_KIND_CONFIGS[k].pipeline.documentLayout.formatId)
 );
-assert(formats.size === 3, "three distinct formatIds");
+assert(formats.size === NOTES_KIND_LIST.length, "distinct formatIds per kind");
 
 const systems = NOTES_KIND_LIST.map((k) => NOTES_KIND_CONFIGS[k].defaultPrompts.system);
-assert(new Set(systems).size === 3, "three distinct system prompts");
+assert(new Set(systems).size === NOTES_KIND_LIST.length, "distinct system prompts per kind");
 
 // Cross-product hard bans
 assert(/Meeting minutes/i.test(study.defaultPrompts.system), "study mentions meeting product ban");
 assert(/List of actions/i.test(study.defaultPrompts.system), "study mentions actions product ban");
-assert(/Study notes/i.test(meeting.defaultPrompts.system), "meeting bans study product");
-assert(/List of actions/i.test(meeting.defaultPrompts.system), "meeting bans actions-only product");
+assert(
+  /study notes/i.test(meeting.defaultPrompts.system) ||
+    /tutorials/i.test(meeting.defaultPrompts.system),
+  "meeting bans study product"
+);
+assert(
+  /action-only/i.test(meeting.defaultPrompts.system) ||
+    /bare action/i.test(meeting.defaultPrompts.system),
+  "meeting bans actions-only product"
+);
 assert(/Study notes/i.test(actions.defaultPrompts.system), "actions bans study product");
 assert(/Meeting minutes/i.test(actions.defaultPrompts.system), "actions bans minutes product");
 
 assert(/Master study guide/i.test(study.defaultPrompts.summarize), "study master title");
-assert(/Master meeting minutes/i.test(meeting.defaultPrompts.summarize), "meeting master title");
-assert(/List of actions/i.test(actions.defaultPrompts.summarize), "actions master title");
+assert(
+  /Meeting Minutes/i.test(meeting.defaultPrompts.summarize) ||
+    /Master meeting minutes/i.test(meeting.defaultPrompts.summarize),
+  "meeting master title"
+);
+assert(
+  /ONE clean, actionable numbered list/i.test(actions.defaultPrompts.summarize) ||
+    /No clear action items found/i.test(actions.defaultPrompts.summarize),
+  "actions master is numbered list merge"
+);
 
 // Actions require Task/Owner/Due shape
-assert(/Owner:/i.test(actions.defaultPrompts.notes), "actions notes require Owner");
-assert(/Due:/i.test(actions.defaultPrompts.notes), "actions notes require Due");
+assert(/starting with a verb/i.test(actions.defaultPrompts.notes), "actions start with verb");
+assert(
+  /No clear action items found/i.test(actions.defaultPrompts.notes),
+  "actions empty-state message"
+);
+assert(/parentheses/i.test(actions.defaultPrompts.notes), "actions owner in parentheses");
 // Meeting has full minutes sections
 assert(/Open questions/i.test(meeting.defaultPrompts.summarize), "meeting has open questions");
 assert(/Decisions/i.test(meeting.defaultPrompts.summarize), "meeting has decisions");
@@ -112,17 +189,21 @@ const meetingDoc = assembleNotesDocument({
   chunkNotes,
   layout: MEETING_DOCUMENT_LAYOUT,
 });
-assert(meetingDoc.includes("meeting-minutes-v2"), "meeting format");
-assert(meetingDoc.includes("Segment extracts (source)"), "meeting appendix");
+assert(meetingDoc.includes("meeting-minutes-v4"), "meeting format");
+assert(!meetingDoc.includes("Segment extracts"), "meeting has no chunk appendix heading");
+assert(!meetingDoc.includes("data-chunk-index"), "meeting master-only (no chunk articles)");
 
 const actionsDoc = assembleNotesDocument({
-  masterHtml: "<h2>List of actions</h2><ul><li><strong>Task</strong> — Owner: unassigned — Due: not specified</li></ul>",
+  masterHtml:
+    "<ol><li>Write API contract (Alice) by Friday</li><li>Set up staging (Bob) next Monday</li></ol>",
   chunkNotes,
   layout: ACTIONS_DOCUMENT_LAYOUT,
 });
-assert(actionsDoc.includes("action-list-v2"), "actions format");
-assert(actionsDoc.includes("Actions by window"), "actions appendix");
+assert(actionsDoc.includes("action-list-v3"), "actions format");
+assert(!actionsDoc.includes("Actions by window"), "actions has no chunk appendix heading");
+assert(!actionsDoc.includes("data-chunk-index"), "actions master-only (no chunk articles)");
 assert(actionsDoc.includes("master-action-list"), "actions master role");
+assert(actionsDoc.includes("<ol>"), "actions uses ordered list");
 
 const legacy = assembleStudyNotesDocument({
   masterHtml: "<h2>Master study guide</h2>",
@@ -134,11 +215,31 @@ assert(study.generateSlug === "generate-study-notes", "study slug");
 assert(meeting.generateSlug === "generate-meeting-notes", "meeting slug");
 assert(actions.generateSlug === "generate-key-points", "actions slug (legacy route)");
 assert(actions.dbField === "keyPoints", "actions stored in keyPoints column");
-
-const allKeys = NOTES_KIND_LIST.flatMap((k) =>
-  Object.values(NOTES_KIND_CONFIGS[k].settingKeys)
+assert(structured.generateSlug === "generate-structured-notes", "structured slug");
+assert(structured.dbField === "structuredNotes", "structured db field");
+assert(
+  structured.pipeline.documentLayout.includePerChunkAppendix === false,
+  "structured master-only"
 );
-assert(new Set(allKeys).size === allKeys.length, "setting keys unique across kinds");
+assert(detailed.generateSlug === "generate-detailed-summary", "detailed slug");
+assert(detailed.dbField === "detailedSummary", "detailed db field");
+const shortKind = NOTES_KIND_CONFIGS.short;
+assert(shortKind.label === "Short summary", "short label");
+assert(shortKind.pipeline.mode === "short-summary", "short mode");
+assert(
+  shortKind.pipeline.documentLayout.includePerChunkAppendix === false,
+  "short omits per-chunk appendix"
+);
+assert(shortKind.generateSlug === "generate-short-summary", "short slug");
+assert(shortKind.dbField === "shortSummary", "short db field");
+assert(
+  /short and concise summary/i.test(shortKind.defaultPrompts.notes),
+  "short notes prompt"
+);
+assert(
+  /4 to 8 sentences/i.test(shortKind.defaultPrompts.notes),
+  "short keeps brief target"
+);
 
 assert(
   study.defaultPrompts.notes !== meeting.defaultPrompts.notes &&
@@ -173,16 +274,22 @@ assert(promoted.includes("Master meeting minutes"), "promote retitles chunk head
 assert(!promoted.includes("Chunk 1"), "promote removes Chunk 1");
 
 const promotedActions = promoteSingleChunkToMaster(
-  "<ul><li>a</li></ul>",
+  "<ol><li>Send survey (Carol)</li></ol>",
   "action-list"
 );
-assert(promotedActions.startsWith("<h2>List of actions</h2>"), "promote prefixes action list title");
+assert(
+  promotedActions.includes("<ol>") && !promotedActions.includes("Chunk"),
+  "promote keeps action list without chunk labels"
+);
 
 const root = join(__dirname, "..");
 for (const slug of [
   "generate-study-notes",
   "generate-meeting-notes",
   "generate-key-points",
+  "generate-structured-notes",
+  "generate-detailed-summary",
+  "generate-short-summary",
 ]) {
   const src = readFileSync(
     join(root, `app/api/recordings/[id]/${slug}/route.ts`),
@@ -200,16 +307,23 @@ assert(keyPointsRoute.includes("NOTES_KIND_CONFIGS.actions"), "route uses action
 
 const ollamaSrc = readFileSync(join(root, "lib/ollama.ts"), "utf8");
 assert(ollamaSrc.includes("action-list"), "ollama knows action-list mode");
-assert(ollamaSrc.includes("List of actions"), "ollama promote title for actions");
+assert(ollamaSrc.includes("action-list"), "ollama handles action-list mode");
 
 const editorSrc = readFileSync(join(root, "components/NotesEditor.tsx"), "utf8");
-assert(editorSrc.includes("pipelineHint"), "editor shows pipelineHint");
-assert(editorSrc.includes("list of actions"), "editor actions system label");
-assert(editorSrc.includes("Master action list"), "editor actions summarize label");
+assert(editorSrc.includes("pipelineHint"), "editor uses pipelineHint for generate title");
+assert(!editorSrc.includes("Edit prompts"), "editor has no Edit prompts UI");
+assert(!editorSrc.includes("savePrompts"), "editor has no save prompts");
+assert(!editorSrc.includes("showPrompts"), "editor has no prompts panel state");
 
 const tabsSrc = readFileSync(join(root, "components/NotesTabs.tsx"), "utf8");
 assert(tabsSrc.includes('"actions"'), "tabs include actions tab");
 assert(tabsSrc.includes("NOTES_KIND_CONFIGS.actions"), "tabs wire actions config");
+assert(tabsSrc.includes('"structured"'), "tabs include structured tab");
+assert(tabsSrc.includes("NOTES_KIND_CONFIGS.structured"), "tabs wire structured config");
+assert(tabsSrc.includes('"detailed"'), "tabs include detailed tab");
+assert(tabsSrc.includes("NOTES_KIND_CONFIGS.detailed"), "tabs wire detailed config");
+assert(tabsSrc.includes('"short"'), "tabs include short tab");
+assert(tabsSrc.includes("NOTES_KIND_CONFIGS.short"), "tabs wire short config");
 assert(!tabsSrc.includes("NOTES_KIND_CONFIGS.points"), "tabs no longer use points");
 
 console.log("\n" + (failed === 0 ? "ALL CHECKS PASSED" : `${failed} CHECK(S) FAILED`));

@@ -98,6 +98,9 @@ export default async function TranscriptPage({
           studyNotes={recording.studyNotes ?? ""}
           meetingNotes={recording.meetingNotes ?? ""}
           keyPoints={recording.keyPoints ?? ""}
+          structuredNotes={recording.structuredNotes ?? ""}
+          detailedSummary={recording.detailedSummary ?? ""}
+          shortSummary={recording.shortSummary ?? ""}
         />
       </main>
     </div>

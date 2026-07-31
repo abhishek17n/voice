@@ -1,35 +1,50 @@
 /**
- * Registry of three separate notes products generated from a transcript:
- *  1. Study notes     — teach / revise
- *  2. Meeting minutes — shareable minutes (summary, decisions, actions, opens)
- *  3. List of actions — action-item log only (task / owner / due)
+ * Registry of notes products generated from a transcript:
+ *  1. Study notes       — teach / revise
+ *  2. Meeting minutes   — shareable minutes (summary, decisions, actions, opens)
+ *  3. List of actions   — action-item log only (task / owner / due)
+ *  4. Structured        — hierarchical rewrite (headings + bullets; preserve detail)
+ *  5. Detailed summary  — thorough summary with depth, not aggressive cut-down
+ *  6. Short summary     — brief takeaways only (4–8 sentences or short bullets)
  *
  * Each kind has its own prompts, pipeline mode, and document layout.
  * Shared infrastructure: lib/chunk-transcript.ts + lib/ollama.ts generation loop.
  */
 
+import type { ChunkOptions } from "@/lib/chunk-transcript";
 import {
   DEFAULT_STUDY_NOTES_PROMPTS,
-  PROMPT_SETTING_KEYS,
   STUDY_DOCUMENT_LAYOUT,
   type NotesDocumentLayout,
   type StudyNotesPrompts,
 } from "@/lib/study-notes-prompts";
 
-export type NotesKind = "study" | "meeting" | "actions";
+export type NotesKind =
+  | "study"
+  | "meeting"
+  | "actions"
+  | "structured"
+  | "detailed"
+  | "short";
 
 export type NotesPrompts = StudyNotesPrompts;
 
 /**
  * Pipeline behavior after sliding-window chunking:
  * - study-guide: deep per-window notes → master study guide (always summarize)
- * - meeting-minutes: structured extract → consolidate minutes (skip summarize if 1 chunk)
+ * - meeting-minutes: structured extract → ONE consolidated minutes doc (always summarize; no chunk appendix)
  * - action-list: extract action items only → dedupe consolidate (skip summarize if 1 chunk)
+ * - structured-outline: hierarchical rewrite per window → merge into one outline (skip if 1 chunk)
+ * - detailed-summary: detailed per-window summary → merge into one detailed summary (skip if 1 chunk)
+ * - short-summary: brief per-window takeaways → merge into one short summary (skip if 1 chunk)
  */
 export type NotesPipelineMode =
   | "study-guide"
   | "meeting-minutes"
-  | "action-list";
+  | "action-list"
+  | "structured-outline"
+  | "detailed-summary"
+  | "short-summary";
 
 export interface NotesPipelineOptions {
   mode: NotesPipelineMode;
@@ -39,6 +54,8 @@ export interface NotesPipelineOptions {
    */
   skipSummarizeWhenSingleChunk: boolean;
   documentLayout: NotesDocumentLayout;
+  /** Optional overrides for sliding-window chunking (defaults in lib/chunk-transcript.ts). */
+  chunkOptions?: ChunkOptions;
 }
 
 export interface NotesKindConfig {
@@ -50,112 +67,159 @@ export interface NotesKindConfig {
   /** Route folder name under app/api/recordings/[id]/, e.g. "generate-study-notes". */
   generateSlug: string;
   /** Prisma field on Recording. keyPoints stores the actions list (legacy column name). */
-  dbField: "studyNotes" | "meetingNotes" | "keyPoints";
-  /** Field names used in the /api/settings GET/POST payload. */
-  settingsField: string;
-  settingsDefaultsField: string;
-  resetFlag: string;
-  settingKeys: { system: string; notes: string; summarize: string };
+  dbField:
+    | "studyNotes"
+    | "meetingNotes"
+    | "keyPoints"
+    | "structuredNotes"
+    | "detailedSummary"
+    | "shortSummary";
   defaultPrompts: NotesPrompts;
   pipeline: NotesPipelineOptions;
   placeholder: string;
   downloadPrefix: string;
-  notesFieldHint: string;
-  summarizeFieldHint: string;
   pipelineHint: string;
 }
 
-export const NOTES_KIND_LIST: NotesKind[] = ["study", "meeting", "actions"];
+export const NOTES_KIND_LIST: NotesKind[] = [
+  "study",
+  "meeting",
+  "actions",
+  "structured",
+  "detailed",
+  "short",
+];
 
 // ---------------------------------------------------------------------------
 // Meeting minutes (full minutes document — NOT study, NOT actions-only)
 // ---------------------------------------------------------------------------
 
-const MEETING_PROMPT_SETTING_KEYS = {
-  system: "meeting_notes_prompt_system",
-  notes: "meeting_notes_prompt_notes",
-  summarize: "meeting_notes_prompt_summarize",
-} as const;
-
 export const MEETING_DOCUMENT_LAYOUT: NotesDocumentLayout = {
-  formatId: "meeting-minutes-v2",
+  formatId: "meeting-minutes-v4",
   bundleRole: "meeting-notes-bundle",
   masterRole: "master-meeting-minutes",
   chunkArticleRole: "chunk-meeting-extract",
   perChunkSectionRole: "per-chunk-meeting-extracts",
   perChunkHeading: "Segment extracts (source)",
   perChunkIntro:
-    "Raw structured extracts from each transcript window. Prefer the master minutes above for sharing; use segments only to audit what was said where.",
-  includePerChunkAppendix: true,
+    "Raw structured extracts from each transcript window (not shown in the default minutes document).",
+  // Final minutes are master-only. Per-window extracts stay internal.
+  includePerChunkAppendix: false,
+};
+
+/**
+ * Meeting windows are larger (~2k words) with ~200-word overlap so long
+ * calls use fewer LLM passes while matching the minutes generator guidance.
+ */
+export const MEETING_CHUNK_OPTIONS: ChunkOptions = {
+  targetChars: 12_000,
+  overlapChars: 1_200,
+  maxChunks: 20,
 };
 
 const DEFAULT_MEETING_NOTES_PROMPTS: NotesPrompts = {
-  system: `You are an expert meeting-minutes writer for professional follow-up.
+  system: `You are an expert Meeting Minutes Generator. Your job is to produce clear, professional, and accurate meeting minutes from a transcript.
 
-Your ONLY product is full MEETING MINUTES — a shareable record with summary, decisions, action items, and open questions.
+### Core Rules
+- Only use information that actually appears in the transcript (or in the provided window extracts). Never invent attendees, decisions, action items, or deadlines.
+- Be neutral, concise, and professional.
+- Prefer structured output (headings + bullets + tables).
+- If something is ambiguous, mark it as "[Unclear – needs confirmation]".
+- You are NOT writing study notes / tutorials, and NOT a bare action-only checklist without minutes context.
 
-You are NOT writing:
-- Study notes / tutorials / glossaries / practice questions (that is the "Study notes" product)
-- A standalone action-only checklist without minutes context (that is the "List of actions" product)
+### Output format
+- When asked for HTML: output ONLY HTML fragments (no <!doctype>, <html>, <head>, or <body>).
+- Allowed tags: h2, h3, p, ul, ol, li, strong, em, br, table, thead, tbody, tr, th, td.
+- Do not wrap answers in markdown code fences.
+- Prefer one HTML <table> for action items (not markdown pipe tables).`,
 
-Rules:
-- Be accurate; do not invent attendees, decisions, owners, dates, or numbers.
-- Prefer concrete, actionable language (who does what by when) inside the minutes structure.
-- When asked for HTML: output ONLY HTML fragments (no <!doctype>, <html>, <head>, or <body>). Use only: h2, h3, p, ul, ol, li, strong, em, br.
-- Do not wrap answers in markdown code fences.`,
+  notes: `This is window {{chunk_index}} of {{chunk_count}} of a longer transcript (already split by the app with overlap). Label: {{chunk_title}}.
 
-  notes: `Extract MEETING STRUCTURE from this transcript window (chunk {{chunk_index}} of {{chunk_count}}).
+Extract structured meeting information from THIS WINDOW only. Do not invent facts.
 
-Chunk label: {{chunk_title}}
+Use these <h3> sections (if empty, write <p>None in this window.</p>):
+1. Participants — who spoke or were mentioned by name
+2. Topics / agenda items
+3. Key discussion points — tight bullets; note differing views if stated
+4. Decisions — only explicit decisions, or "no decision reached" if discussion had no close
+5. Action items — each: <strong>What</strong> — Owner: … — Deadline: …
+   - Missing owner → Owner: [Unclear – needs confirmation]
+   - Missing deadline → Deadline: not specified
+6. Open questions / parking lot
+7. Next steps / follow-up meetings — only if mentioned
 
-This is an operational extract for MINUTES — not teaching notes, not an actions-only log.
+Start with:
+<h2>=== CHUNK {{chunk_index}} of {{chunk_count}} ===</h2>
+<p><em>{{chunk_title}}</em></p>
 
-Required sections (use <h3> for each; if empty, write a single <p>None in this window.</p> under that heading):
-1. Topics — short bullets of what was discussed
-2. Decisions — only explicit agreements or commitments
-3. Action items — each bullet: <strong>Task</strong> — Owner: … — Due: …
-   - If owner missing: Owner: unassigned
-   - If due missing: Due: not specified
-4. Open questions — unresolved issues or asks
-5. Notable quotes / figures — only if worth preserving verbatim
+Output ONLY HTML fragments (h2, h3, p, ul, ol, li, strong, em, br, table, tr, th, td).
 
-Hard bans for this step:
-- No study-style "Core ideas / How why / Glossary / Recall questions"
-- No flat inventory of every sentence spoken
-- Do not invent owners or dates; mark missing fields as above
-
-Output ONLY HTML fragments (h2, h3, p, ul, ol, li, strong, em, br).
-Start with <h2>Chunk {{chunk_index}}: …</h2> using a short descriptive title from the content.
-
-Chunk text:
+Window text:
 {{chunk}}`,
 
-  summarize: `Consolidate the per-window meeting extracts into ONE set of MASTER MEETING MINUTES suitable to email to attendees.
+  summarize: `Synthesize the per-window meeting extracts into ONE coherent set of professional MEETING MINUTES.
 
-This is a FOLLOW-UP MINUTES document — not a study guide, not a bare action checklist.
+There were {{chunk_count}} transcript windows processed (or 1 if short). Do NOT concatenate window extracts. Merge, deduplicate, and organize into a single document.
 
-Mandatory structure (use these exact <h2> titles, in order):
-1. <h2>Summary</h2> — 3–6 sentences max on purpose and outcomes
-2. <h2>Decisions</h2> — de-duplicated; if none: <p>None recorded.</p>
-3. <h2>Action items</h2> — consolidated list; each: Task — Owner (or unassigned) — Due (or not specified)
-4. <h2>Open questions</h2> — de-duplicated carry-forwards; if none: <p>None recorded.</p>
-5. <h2>Other notes</h2> — only items that do not fit above (optional; omit heading if empty)
+### Required output structure (use these headings; HTML only)
 
-Goals:
-- Full minutes narrative + structure (summary and decisions matter, not only actions)
-- Remove redundancy from overlapping windows
-- Owners/dates stay explicit; never invent them
+Start with:
+<p><strong>Processed as {{chunk_count}} window(s)</strong> (app sliding-window split with overlap).</p>
+<h2>Meeting Minutes</h2>
 
-Hard bans:
-- Do not invent material unsupported by the extracts
-- Do not label sections "Chunk 1/2/…"
-- Do not produce glossaries, practice questions, or learning objectives
-- Do not collapse the whole document into only an action list (use the List of actions product for that)
+Then fill metadata (use "[Unclear – needs confirmation]" or "Not stated" when missing — never invent):
+<p><strong>Meeting Title:</strong> …</p>
+<p><strong>Date &amp; Time:</strong> …</p>
+<p><strong>Location / Platform:</strong> …</p>
+<p><strong>Chair / Facilitator:</strong> …</p>
+<p><strong>Attendees:</strong> …</p>
+<p><strong>Absentees / Apologies:</strong> …</p>
 
-Output ONLY HTML fragments (h2, h3, p, ul, ol, li, strong, em, br).
-Start with <h2>Master meeting minutes</h2> before the mandatory sections.
+Then these sections in order:
 
-Per-chunk meeting extracts:
+<h2>1. Agenda / Topics Covered</h2>
+<ul>…</ul>
+
+<h2>2. Discussion Summary</h2>
+<p>Group by major topic with <h3> topic headings. Keep it tight.</p>
+
+<h2>3. Decisions Made</h2>
+<ul>…</ul>
+<p>If none: <em>None recorded.</em></p>
+
+<h2>4. Action Items</h2>
+<p>ONE consolidated table for the whole meeting — not per chunk, not per topic tables.</p>
+<table>
+<thead><tr><th>#</th><th>Action Item</th><th>Owner</th><th>Deadline</th><th>Status / Notes</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>…</td><td>…</td><td>…</td><td>…</td></tr>
+</tbody>
+</table>
+<p>If no actions: a single row or paragraph saying None recorded.</p>
+
+<h2>5. Open Questions / Parking Lot</h2>
+<ul>…</ul>
+
+<h2>6. Next Steps / Next Meeting</h2>
+<ul>…</ul>
+
+<h2>7. Additional Notes</h2>
+<ul>…</ul>
+<p>Omit section 7 entirely if empty.</p>
+
+<h2>Sources &amp; Confidence</h2>
+<p>Short note on anything unclear, partial, or conflicting across windows.</p>
+
+### Critical rules
+- Only use information supported by the extracts / transcript.
+- Action items: exactly ONE table; merge duplicates from overlapping windows.
+- Never output "=== CHUNK n ===" sections or a dump of windows in the final minutes.
+- Never invent attendees, owners, or deadlines.
+- Be neutral, concise, professional.
+
+Output ONLY HTML fragments (h2, h3, p, ul, ol, li, strong, em, br, table, thead, tbody, tr, th, td).
+
+Per-window extracts (intermediate — consolidate, do not reprint by chunk):
 {{chunk_notes}}`,
 };
 
@@ -163,105 +227,284 @@ Per-chunk meeting extracts:
 // List of actions (action items ONLY — NOT full minutes, NOT study)
 // ---------------------------------------------------------------------------
 
-const ACTIONS_PROMPT_SETTING_KEYS = {
-  system: "action_list_prompt_system",
-  notes: "action_list_prompt_notes",
-  summarize: "action_list_prompt_summarize",
-} as const;
-
 export const ACTIONS_DOCUMENT_LAYOUT: NotesDocumentLayout = {
-  formatId: "action-list-v2",
+  formatId: "action-list-v3",
   bundleRole: "action-list-bundle",
   masterRole: "master-action-list",
   chunkArticleRole: "chunk-action-list",
   perChunkSectionRole: "per-chunk-action-lists",
   perChunkHeading: "Actions by window",
-  perChunkIntro:
-    "Per-window action extracts before consolidation. The master list above is the source of truth; windows may still contain near-duplicates from overlap.",
-  includePerChunkAppendix: true,
+  perChunkIntro: "Internal only — never shown in the final document.",
+  // Final user-facing output is the master list only — no window/chunk dump.
+  includePerChunkAppendix: false,
 };
 
 const DEFAULT_ACTIONS_PROMPTS: NotesPrompts = {
-  system: `You are an expert at extracting ACTION ITEMS and commitments from transcripts.
+  system: `You extract concrete action items and tasks from transcripts.
 
-Your ONLY product is a LIST OF ACTIONS — tasks people committed to, were assigned, or must follow up on.
+Your ONLY product is a clean, actionable numbered list of things that need to be done.
 
-You are NOT writing:
-- Study notes / tutorials / glossaries / practice questions (that is the "Study notes" product)
-- Full meeting minutes with Summary / Decisions / Open questions sections (that is the "Meeting minutes" product)
+You are NOT writing study notes, meeting minutes, discussion summaries, or hierarchical outlines.
 
 Rules:
-- Include only real actions: things to do, deliver, send, schedule, review, decide later, or follow up.
-- Exclude pure discussion, background, opinions, and decisions that require no follow-up work.
-- Every action must be a concrete task someone can execute.
-- Be accurate; do not invent tasks, owners, or due dates.
+- Identify only concrete actions that need to be done.
+- Ignore general discussion, opinions, or background information.
+- Write each action as a clear, concise task starting with a verb.
+- If a person or owner is mentioned, include it in parentheses.
+- If a deadline or timeframe is mentioned, include it.
+- Number the list.
+- Remove any duplicates or vague items.
+- If no clear actions are present, reply with: "No clear action items found."
+- Output only the list (or that single no-actions sentence) — no preamble, no chunk labels.
+- Never invent owners or deadlines.
+- When asked for HTML: output ONLY HTML fragments (no <!doctype>, <html>, <head>, or <body>). Use only: p, ol, li, strong, em, br.
+- Prefer a single <ol> with one <li> per action. If none: a single <p>No clear action items found.</p>
+- Do not wrap answers in markdown code fences.`,
+
+  notes: `Extract all action items and tasks from the following text and present them as a clean, actionable list.
+
+Rules:
+- Identify only concrete actions that need to be done.
+- Ignore general discussion, opinions, or background information.
+- Write each action as a clear, concise task starting with a verb.
+- If a person or owner is mentioned, include it in parentheses, e.g. (Alice).
+- If a deadline or timeframe is mentioned, include it (e.g. by Friday, next Monday).
+- Number the list (use an HTML ordered list <ol><li>…).
+- Remove any duplicates or vague items.
+- If no clear actions are present, reply with: "No clear action items found."
+
+Output only the list (HTML: either <ol>…</ol> or <p>No clear action items found.</p>).
+Do not use headings like "Chunk {{chunk_index}}" or any other sections.
+
+Text (window {{chunk_index}} of {{chunk_count}} — extract from this window only; do not invent context):
+{{chunk}}`,
+
+  summarize: `Merge the following per-window action extracts into ONE clean, actionable numbered list for the full transcript.
+
+Rules:
+- Identify only concrete actions that need to be done.
+- Ignore general discussion, opinions, or background information.
+- Write each action as a clear, concise task starting with a verb.
+- If a person or owner is mentioned, include it in parentheses.
+- If a deadline or timeframe is mentioned, include it.
+- Number the list (one single <ol> for the whole document).
+- Remove any duplicates or vague items (including near-duplicates from overlapping windows).
+- If no clear actions are present, reply with: "No clear action items found."
+
+Output only the list — no preamble, no "Chunk 1/2/…" sections, no appendix, no meeting-minutes structure.
+
+HTML only: either <ol><li>…</li></ol> or <p>No clear action items found.</p>
+
+Per-window extracts (intermediate — merge into one list, do not reprint by chunk):
+{{chunk_notes}}`,
+};
+
+// ---------------------------------------------------------------------------
+// Structured (hierarchical rewrite — preserve detail, not minutes/study)
+// ---------------------------------------------------------------------------
+
+export const STRUCTURED_DOCUMENT_LAYOUT: NotesDocumentLayout = {
+  formatId: "structured-outline-v1",
+  bundleRole: "structured-notes-bundle",
+  masterRole: "master-structured-outline",
+  chunkArticleRole: "chunk-structured-outline",
+  perChunkSectionRole: "per-chunk-structured-outlines",
+  perChunkHeading: "Structured windows",
+  perChunkIntro:
+    "Per-window hierarchical rewrites before merge (not shown when appendix is disabled).",
+  includePerChunkAppendix: false,
+};
+
+const DEFAULT_STRUCTURED_PROMPTS: NotesPrompts = {
+  system: `You rewrite transcripts into a clear hierarchical structure.
+
+Your ONLY job is structural rewrite: headings + bullets that preserve meaning and detail.
+
+You are NOT writing:
+- Study notes (no glossaries, practice questions, or "teach me" tutorials)
+- Meeting minutes (no action tables, attendee lists, or decision logs as the main product)
+- A bare list of action items only
+
+Rules:
+- Preserve all important details and meaning — do not summarize aggressively.
+- Keep language clear, concise, and natural.
+- If the input is a partial chunk, structure only what is present without inventing missing context or filling gaps.
+- Prefer hierarchical structure (## / ### style headings and bullets).
+- When asked for HTML: output ONLY HTML fragments (no <!doctype>, <html>, <head>, or <body>). Use only: h2, h3, p, ul, ol, li, strong, em, br.
+- Map Markdown ## → <h2>, ### → <h3>, and bullets → <ul><li>…
+- Do not wrap answers in markdown code fences.`,
+
+  notes: `Rewrite the following text into a clear, hierarchical structure.
+
+Guidelines:
+- Use headings (<h2> and <h3>) and bullet points.
+- Group related ideas under logical sections.
+- Preserve all important details and meaning — do not summarize aggressively.
+- Keep the language clear, concise, and natural.
+- If the input is a partial chunk, structure only what is present without inventing missing context or filling gaps.
+- Do not add meeting-minutes boilerplate (attendees, action tables) or study-guide extras (glossary, quiz) unless those ideas are already in the text as content to preserve.
+
+This is window {{chunk_index}} of {{chunk_count}}. Chunk label: {{chunk_title}}
+
+Start with <h2>…</h2> using a short title derived from this window's content (not "Chunk N").
+
+Text to structure:
+{{chunk}}`,
+
+  summarize: `Merge the following per-window hierarchical rewrites into ONE clear hierarchical document for the full transcript.
+
+Guidelines:
+- Use headings (<h2> and <h3>) and bullet points.
+- Group related ideas under logical sections.
+- Preserve all important details and meaning — do not summarize aggressively.
+- Keep the language clear, concise, and natural.
+- Merge and de-duplicate overlapping windows; keep a natural reading order.
+- Do not invent content that is not supported by the window rewrites.
+- Do not label sections as "Chunk 1/2/…" or paste windows end-to-end without integrating them.
+- Do not convert this into meeting minutes or a study guide format.
+
+Start with <h2>Structured outline</h2>.
+
+Per-window structured rewrites:
+{{chunk_notes}}`,
+};
+
+// ---------------------------------------------------------------------------
+// Detailed summary (thorough; preserve depth — not study quiz / minutes / actions)
+// ---------------------------------------------------------------------------
+
+export const DETAILED_DOCUMENT_LAYOUT: NotesDocumentLayout = {
+  formatId: "detailed-summary-v1",
+  bundleRole: "detailed-summary-bundle",
+  masterRole: "master-detailed-summary",
+  chunkArticleRole: "chunk-detailed-summary",
+  perChunkSectionRole: "per-chunk-detailed-summaries",
+  perChunkHeading: "Window summaries",
+  perChunkIntro: "Internal only — never shown in the final document.",
+  includePerChunkAppendix: false,
+};
+
+const DEFAULT_DETAILED_PROMPTS: NotesPrompts = {
+  system: `You create detailed summaries of transcripts.
+
+Your ONLY product is a detailed summary that keeps enough depth for full context.
+
+You are NOT writing:
+- Study notes (no glossaries, practice questions, or "teach me" tutorials)
+- Formal meeting minutes templates (attendees tables, action-item tables as the main product)
+- A bare numbered action checklist only
+- A hierarchical "structured outline" rewrite that preserves every line without summarizing
+
+Rules:
+- Capture all important points, decisions, and key information thoroughly.
+- Organize with clear headings and bullet points where helpful.
+- Preserve technical details, names, numbers, and specific terms accurately.
+- Do not over-summarize — keep enough depth so the reader understands the full context.
+- Remove filler words, repetitions, and spoken-language noise.
+- Keep the language clear, professional, and easy to read.
+- If the text is a partial chunk, summarize only what is present without inventing missing information.
+- Output only the detailed summary — no preamble about process or chunk labels.
 - When asked for HTML: output ONLY HTML fragments (no <!doctype>, <html>, <head>, or <body>). Use only: h2, h3, p, ul, ol, li, strong, em, br.
 - Do not wrap answers in markdown code fences.`,
 
-  notes: `Extract EVERY action item from this transcript window (chunk {{chunk_index}} of {{chunk_count}}).
+  notes: `Create a detailed summary of the following text.
 
-Chunk label: {{chunk_title}}
+Guidelines:
+- Capture all important points, decisions, and key information thoroughly.
+- Organize the summary with clear headings (<h2>, <h3>) and bullet points where helpful.
+- Preserve technical details, names, numbers, and specific terms accurately.
+- Do not over-summarize — keep enough depth so the reader understands the full context.
+- Remove filler words, repetitions, and spoken-language noise.
+- Keep the language clear, professional, and easy to read.
+- If the text is a partial chunk, summarize only what is present without inventing missing information.
 
-This is an ACTION LOG only — not minutes, not study notes.
+Output only the detailed summary (HTML fragments). Do not label it "Chunk {{chunk_index}}".
 
-For each action, write one <li> in this shape:
-<strong>Task</strong> — Owner: … — Due: … — Context: (short optional note)
-- Owner: named person if stated, else "unassigned"
-- Due: date/timeframe if stated, else "not specified"
-- Context: optional; omit if the task is clear alone
-
-Include:
-- Explicit assignments ("Alice will…", "Can you send…")
-- Commitments ("I'll follow up…", "We'll ship by…")
-- Implied next steps that clearly require work ("Need to schedule a demo with…")
-
-Exclude:
-- Decisions with no follow-up work
-- Open questions that are not tasks (unless someone was asked to find the answer — then it is an action)
-- Teaching content, definitions, examples, opinions
-
-If there are no actions in this window, output the heading and <p>None in this window.</p>
-
-Hard bans:
-- No Summary / Decisions / Open questions / Topics / Glossary / Practice questions sections
-- No study-style explanations
-- Do not invent owners or dates
-
-Output ONLY HTML fragments (h2, h3, p, ul, li, strong, em, br).
-Start with <h2>Chunk {{chunk_index}}: …</h2> then a single <ul> of actions (or the None paragraph).
-
-Chunk text:
+Text (window {{chunk_index}} of {{chunk_count}}):
 {{chunk}}`,
 
-  summarize: `Merge the per-window action extracts into ONE consolidated MASTER LIST OF ACTIONS for the full transcript.
+  summarize: `Merge the following per-window detailed summaries into ONE coherent detailed summary of the full transcript.
 
-This is an ACTION CHECKLIST only — not meeting minutes, not a study guide.
+Guidelines:
+- Capture all important points, decisions, and key information thoroughly.
+- Organize with clear headings and bullet points where helpful.
+- Preserve technical details, names, numbers, and specific terms accurately.
+- Do not over-summarize — keep enough depth for full context.
+- Remove filler, repetition, and spoken-language noise (including overlap between windows).
+- Keep language clear, professional, and easy to read.
+- Do not invent information not supported by the window summaries.
+- Do not output "Chunk 1/2/…" sections or paste windows end-to-end without integrating them.
 
-Mandatory structure:
-1. <h2>List of actions</h2>
-2. A single <ul> of de-duplicated action items
-3. Optional <h2>Unassigned / unclear</h2> only if some items lack a clear owner and you want them grouped — otherwise keep one flat list
+Output only the detailed summary (HTML fragments). Start with <h2>Detailed summary</h2>.
 
-Each action bullet MUST use:
-<strong>Task</strong> — Owner: … — Due: …
-(optional) — Context: …
+Per-window summaries (intermediate — merge, do not reprint by chunk):
+{{chunk_notes}}`,
+};
 
-Goals:
-- Deduplicate near-identical actions from overlapping windows (keep the clearer wording)
-- Prefer over-inclusion of real tasks; when in doubt whether something is an action, KEEP it
-- Never invent owners or due dates
-- Preserve a sensible order (roughly original order, or group unassigned last if helpful)
+// ---------------------------------------------------------------------------
+// Short summary (brief takeaways only — opposite of detailed summary)
+// ---------------------------------------------------------------------------
 
-Hard bans:
-- No Summary, Decisions, Open questions, Topics, Glossary, Learning objectives, or Practice questions
-- No tutorial prose or meeting narrative
-- Do not invent actions unsupported by the per-chunk lists
-- Do not label sections "Chunk 1/2/…"
+export const SHORT_DOCUMENT_LAYOUT: NotesDocumentLayout = {
+  formatId: "short-summary-v1",
+  bundleRole: "short-summary-bundle",
+  masterRole: "master-short-summary",
+  chunkArticleRole: "chunk-short-summary",
+  perChunkSectionRole: "per-chunk-short-summaries",
+  perChunkHeading: "Window short summaries",
+  perChunkIntro: "Internal only — never shown in the final document.",
+  includePerChunkAppendix: false,
+};
 
-Output ONLY HTML fragments (h2, h3, p, ul, li, strong, em, br).
-Start with <h2>List of actions</h2>.
+const DEFAULT_SHORT_PROMPTS: NotesPrompts = {
+  system: `You create short, concise summaries of transcripts.
 
-Per-chunk action extracts:
+Your ONLY product is a brief summary of the most important points and key takeaways.
+
+You are NOT writing:
+- A detailed long summary (that is the "Detailed summary" product)
+- Study notes, meeting minutes, action lists, or hierarchical structured rewrites
+
+Rules:
+- Capture only the most important points and key takeaways.
+- Keep it brief and focused — ideally 4 to 8 sentences or a short set of bullets.
+- Remove all unnecessary details, examples, and filler.
+- Preserve accuracy of critical facts, names, and decisions.
+- Use clear and simple language.
+- If the text is a partial chunk, summarize only what is present without inventing missing information.
+- Output only the short summary — no preamble, no chunk labels.
+- When asked for HTML: output ONLY HTML fragments (no <!doctype>, <html>, <head>, or <body>). Use only: h2, h3, p, ul, ol, li, strong, em, br.
+- Do not wrap answers in markdown code fences.`,
+
+  notes: `Create a short and concise summary of the following text.
+
+Guidelines:
+- Capture only the most important points and key takeaways.
+- Keep it brief and focused — ideally 4 to 8 sentences or a short set of bullets.
+- Remove all unnecessary details, examples, and filler.
+- Preserve accuracy of critical facts, names, and decisions.
+- Use clear and simple language.
+- If the text is a partial chunk, summarize only what is present without inventing missing information.
+
+Output only the short summary (HTML fragments). Do not label it "Chunk {{chunk_index}}".
+
+Text (window {{chunk_index}} of {{chunk_count}}):
+{{chunk}}`,
+
+  summarize: `Merge the following per-window short summaries into ONE short and concise summary of the full transcript.
+
+Guidelines:
+- Capture only the most important points and key takeaways for the whole recording.
+- Keep it brief and focused — ideally 4 to 8 sentences or a short set of bullets total.
+- Remove unnecessary details, examples, filler, and near-duplicates from overlapping windows.
+- Preserve accuracy of critical facts, names, and decisions.
+- Use clear and simple language.
+- Do not invent information not supported by the window summaries.
+- Do not output "Chunk 1/2/…" sections.
+
+Output only the short summary (HTML fragments). Start with <h2>Short summary</h2>.
+
+Per-window short summaries (intermediate — merge, do not reprint by chunk):
 {{chunk_notes}}`,
 };
 
@@ -276,10 +519,6 @@ export const NOTES_KIND_CONFIGS: Record<NotesKind, NotesKindConfig> = {
     generateButtonLabel: "Generate study notes",
     generateSlug: "generate-study-notes",
     dbField: "studyNotes",
-    settingsField: "study_notes_prompts",
-    settingsDefaultsField: "study_notes_prompts_defaults",
-    resetFlag: "reset_study_notes_prompts",
-    settingKeys: PROMPT_SETTING_KEYS,
     defaultPrompts: DEFAULT_STUDY_NOTES_PROMPTS,
     pipeline: {
       mode: "study-guide",
@@ -289,10 +528,6 @@ export const NOTES_KIND_CONFIGS: Record<NotesKind, NotesKindConfig> = {
     },
     placeholder: "Write or paste study notes here… or generate them from the transcript",
     downloadPrefix: "study-notes",
-    notesFieldHint:
-      "Per-window TEACHING notes. Placeholders: {{chunk}}, {{chunk_title}}, {{chunk_index}}, {{chunk_count}}",
-    summarizeFieldHint:
-      "Merge into a master study guide (objectives, themes, glossary, practice). Placeholder: {{chunk_notes}}",
     pipelineHint:
       "Study notes: sliding windows → deep teach-notes per window → master study guide (always synthesizes)",
   },
@@ -302,26 +537,19 @@ export const NOTES_KIND_CONFIGS: Record<NotesKind, NotesKindConfig> = {
     generateButtonLabel: "Generate meeting minutes",
     generateSlug: "generate-meeting-notes",
     dbField: "meetingNotes",
-    settingsField: "meeting_notes_prompts",
-    settingsDefaultsField: "meeting_notes_prompts_defaults",
-    resetFlag: "reset_meeting_notes_prompts",
-    settingKeys: MEETING_PROMPT_SETTING_KEYS,
     defaultPrompts: DEFAULT_MEETING_NOTES_PROMPTS,
     pipeline: {
       mode: "meeting-minutes",
-      // Single segment already has Topics/Decisions/Actions shape — skip extra merge call.
-      skipSummarizeWhenSingleChunk: true,
+      // Always consolidate into one professional minutes document (no chunk appendix).
+      skipSummarizeWhenSingleChunk: false,
       documentLayout: MEETING_DOCUMENT_LAYOUT,
+      chunkOptions: MEETING_CHUNK_OPTIONS,
     },
     placeholder:
       "Write or paste meeting minutes here… or generate them from the transcript",
     downloadPrefix: "meeting-minutes",
-    notesFieldHint:
-      "Per-window MINUTES extract: topics, decisions, action items, open questions. Placeholders: {{chunk}}, {{chunk_title}}, {{chunk_index}}, {{chunk_count}}",
-    summarizeFieldHint:
-      "Consolidate into master minutes (Summary → Decisions → Action items → Open questions). Placeholder: {{chunk_notes}}",
     pipelineHint:
-      "Meeting minutes: sliding windows → structured extract → master minutes (skips merge if only 1 window)",
+      "Meeting minutes: larger sliding windows → structured extracts → ONE consolidated minutes doc (action table; no chunk dump)",
   },
   actions: {
     kind: "actions",
@@ -329,61 +557,72 @@ export const NOTES_KIND_CONFIGS: Record<NotesKind, NotesKindConfig> = {
     generateButtonLabel: "Generate list of actions",
     generateSlug: "generate-key-points",
     dbField: "keyPoints",
-    settingsField: "action_list_prompts",
-    settingsDefaultsField: "action_list_prompts_defaults",
-    resetFlag: "reset_action_list_prompts",
-    settingKeys: ACTIONS_PROMPT_SETTING_KEYS,
     defaultPrompts: DEFAULT_ACTIONS_PROMPTS,
     pipeline: {
       mode: "action-list",
-      // One window is already an action list — no merge needed.
+      // Single window already returns the final list shape; multi-window always merges.
       skipSummarizeWhenSingleChunk: true,
       documentLayout: ACTIONS_DOCUMENT_LAYOUT,
     },
     placeholder:
       "Write or paste action items here… or generate them from the transcript",
     downloadPrefix: "list-of-actions",
-    notesFieldHint:
-      "Per-window ACTION items only (Task — Owner — Due). Placeholders: {{chunk}}, {{chunk_title}}, {{chunk_index}}, {{chunk_count}}",
-    summarizeFieldHint:
-      "Dedupe into one master list of actions (no minutes narrative). Placeholder: {{chunk_notes}}",
     pipelineHint:
-      "List of actions: sliding windows → action extract → dedupe merge (skips merge if only 1 window)",
+      "List of actions: sliding windows → extract tasks → ONE numbered list (no chunk dump)",
+  },
+  structured: {
+    kind: "structured",
+    label: "Structured",
+    generateButtonLabel: "Generate structured outline",
+    generateSlug: "generate-structured-notes",
+    dbField: "structuredNotes",
+    defaultPrompts: DEFAULT_STRUCTURED_PROMPTS,
+    pipeline: {
+      mode: "structured-outline",
+      // One window is already a hierarchical rewrite — skip redundant merge.
+      skipSummarizeWhenSingleChunk: true,
+      documentLayout: STRUCTURED_DOCUMENT_LAYOUT,
+    },
+    placeholder:
+      "Write or paste a structured outline here… or generate from the transcript",
+    downloadPrefix: "structured-notes",
+    pipelineHint:
+      "Structured: sliding windows → hierarchical rewrite per window → merged outline (skips merge if only 1 window)",
+  },
+  detailed: {
+    kind: "detailed",
+    label: "Detailed summary",
+    generateButtonLabel: "Generate detailed summary",
+    generateSlug: "generate-detailed-summary",
+    dbField: "detailedSummary",
+    defaultPrompts: DEFAULT_DETAILED_PROMPTS,
+    pipeline: {
+      mode: "detailed-summary",
+      skipSummarizeWhenSingleChunk: true,
+      documentLayout: DETAILED_DOCUMENT_LAYOUT,
+    },
+    placeholder:
+      "Write or paste a detailed summary here… or generate from the transcript",
+    downloadPrefix: "detailed-summary",
+    pipelineHint:
+      "Detailed summary: sliding windows → detailed window summaries → ONE merged summary (no chunk dump)",
+  },
+  short: {
+    kind: "short",
+    label: "Short summary",
+    generateButtonLabel: "Generate short summary",
+    generateSlug: "generate-short-summary",
+    dbField: "shortSummary",
+    defaultPrompts: DEFAULT_SHORT_PROMPTS,
+    pipeline: {
+      mode: "short-summary",
+      skipSummarizeWhenSingleChunk: true,
+      documentLayout: SHORT_DOCUMENT_LAYOUT,
+    },
+    placeholder:
+      "Write or paste a short summary here… or generate from the transcript",
+    downloadPrefix: "short-summary",
+    pipelineHint:
+      "Short summary: sliding windows → brief takeaways → ONE short summary (no chunk dump)",
   },
 };
-
-export function promptsFromSettingsMapForKind(
-  map: Record<string, string | undefined>,
-  config: NotesKindConfig
-): NotesPrompts {
-  return {
-    system: map[config.settingKeys.system]?.trim() || config.defaultPrompts.system,
-    notes: map[config.settingKeys.notes]?.trim() || config.defaultPrompts.notes,
-    summarize:
-      map[config.settingKeys.summarize]?.trim() || config.defaultPrompts.summarize,
-  };
-}
-
-const MAX_PROMPT_LEN = 20_000;
-
-export function validatePromptsPatchForKind(
-  body: Record<string, unknown>,
-  config: NotesKindConfig
-): { ok: true; patch: Partial<NotesPrompts> } | { ok: false; error: string } {
-  const patch: Partial<NotesPrompts> = {};
-  for (const key of Object.keys(config.defaultPrompts) as (keyof NotesPrompts)[]) {
-    if (body[key] === undefined) continue;
-    if (typeof body[key] !== "string") {
-      return { ok: false, error: `${key} must be a string` };
-    }
-    const value = body[key] as string;
-    if (value.length > MAX_PROMPT_LEN) {
-      return { ok: false, error: `${key} is too long (max ${MAX_PROMPT_LEN})` };
-    }
-    if (!value.trim()) {
-      return { ok: false, error: `${key} cannot be empty` };
-    }
-    patch[key] = value;
-  }
-  return { ok: true, patch };
-}

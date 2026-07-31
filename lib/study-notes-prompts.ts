@@ -1,5 +1,6 @@
 /**
- * Editable study-notes prompts (LLM steps only) + shared document assembly.
+ * Built-in study-notes prompts (LLM steps only) + shared document assembly.
+ * Prompts are code defaults only — not user-editable in the UI.
  *
  * Chunking is NOT an LLM step — see lib/chunk-transcript.ts
  * (sentence-aware sliding window with overlap).
@@ -12,14 +13,6 @@
  *   {{chunk_index}}   – 1-based index
  *   {{chunk_count}}   – total chunks
  */
-
-export const PROMPT_SETTING_KEYS = {
-  system: "study_notes_prompt_system",
-  notes: "study_notes_prompt_notes",
-  summarize: "study_notes_prompt_summarize",
-} as const;
-
-export type StudyNotesPromptKey = keyof typeof PROMPT_SETTING_KEYS;
 
 export interface StudyNotesPrompts {
   system: string;
@@ -144,43 +137,30 @@ export function applyPromptTemplate(
   );
 }
 
-export function promptsFromSettingsMap(
-  map: Record<string, string | undefined>
-): StudyNotesPrompts {
-  return {
-    system:
-      map[PROMPT_SETTING_KEYS.system]?.trim() ||
-      DEFAULT_STUDY_NOTES_PROMPTS.system,
-    notes:
-      map[PROMPT_SETTING_KEYS.notes]?.trim() ||
-      DEFAULT_STUDY_NOTES_PROMPTS.notes,
-    summarize:
-      map[PROMPT_SETTING_KEYS.summarize]?.trim() ||
-      DEFAULT_STUDY_NOTES_PROMPTS.summarize,
-  };
-}
-
-const MAX_PROMPT_LEN = 20_000;
-
-export function validatePromptsPatch(
-  body: Record<string, unknown>
-): { ok: true; patch: Partial<StudyNotesPrompts> } | { ok: false; error: string } {
-  const patch: Partial<StudyNotesPrompts> = {};
-  for (const key of Object.keys(DEFAULT_STUDY_NOTES_PROMPTS) as StudyNotesPromptKey[]) {
-    if (body[key] === undefined) continue;
-    if (typeof body[key] !== "string") {
-      return { ok: false, error: `${key} must be a string` };
-    }
-    const value = body[key] as string;
-    if (value.length > MAX_PROMPT_LEN) {
-      return { ok: false, error: `${key} is too long (max ${MAX_PROMPT_LEN})` };
-    }
-    if (!value.trim()) {
-      return { ok: false, error: `${key} cannot be empty` };
-    }
-    patch[key] = value;
-  }
-  return { ok: true, patch };
+/**
+ * Strip accidental per-window leftovers the model may paste into the master
+ * (Chunk N headings, data-chunk sections, "Segment extracts" blocks).
+ */
+export function stripChunkResidueFromMaster(html: string): string {
+  let out = html;
+  // Full articles / sections tagged as chunks
+  out = out.replace(/<article\b[^>]*data-chunk[\s\S]*?<\/article>/gi, "");
+  out = out.replace(/<section\b[^>]*data-chunk[\s\S]*?<\/section>/gi, "");
+  out = out.replace(
+    /<section\b[^>]*data-role=["']per-chunk[\s\S]*?<\/section>/gi,
+    ""
+  );
+  // "Segment extracts" / "Per-chunk" / "Window-by-window" appendix blocks if echoed
+  out = out.replace(
+    /<h2[^>]*>\s*(?:Segment extracts|Per-chunk|Per-window|Window-by-window|Points by window|Actions by window)[^<]*<\/h2>[\s\S]*$/i,
+    ""
+  );
+  // Individual "Chunk 12: …" headings (and optional content until next h2)
+  out = out.replace(
+    /<h2[^>]*>\s*Chunk\s+\d+\s*:[^<]*<\/h2>(?:\s*<(?!h2\b)[\s\S]*?)(?=<h2\b|$)/gi,
+    ""
+  );
+  return out.trim();
 }
 
 /** Assemble master output + optional per-chunk appendix into one editable HTML document. */
@@ -189,12 +169,14 @@ export function assembleNotesDocument(args: {
   chunkNotes: Array<{ index: number; title: string; html: string }>;
   layout: NotesDocumentLayout;
 }): string {
-  const { masterHtml, chunkNotes, layout } = args;
+  const { chunkNotes, layout } = args;
+  const masterHtml = stripChunkResidueFromMaster(args.masterHtml);
 
   const masterSection = `<section data-role="${layout.masterRole}">
 ${masterHtml}
 </section>`;
 
+  // Master-only kinds (e.g. meeting minutes): never append window extracts.
   if (!layout.includePerChunkAppendix || chunkNotes.length === 0) {
     return `<div data-role="${layout.bundleRole}" data-format="${layout.formatId}">
 ${masterSection}
