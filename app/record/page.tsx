@@ -1,26 +1,27 @@
-import Link from "next/link";
 import Recorder from "@/components/Recorder";
 import UploadRecording from "@/components/UploadRecording";
+import LogoutButton from "@/components/LogoutButton";
+import { AppShell } from "@/components/AppShell";
 
 export default function RecordPage() {
   return (
-    <div className="min-h-screen flex flex-col">
-      <header className="bg-gradient-to-r from-emerald-600 via-green-600 to-teal-600 shadow-lg shadow-emerald-200">
-        <div className="max-w-2xl mx-auto px-4 py-5 flex items-center gap-4">
-          <Link
-            href="/"
-            className="text-emerald-200 hover:text-white transition-colors text-sm font-medium"
-          >
-            ← Back
-          </Link>
-          <h1 className="text-lg font-bold text-white">New Recording</h1>
+    <AppShell title="Record" actions={<LogoutButton />}>
+      <div className="relative mx-auto max-w-md animate-rise">
+        <div className="relative text-center">
+          <h1 className="page-title">
+            New <span className="italic text-bloom-600">recording</span>
+          </h1>
+          <p className="page-lede mx-auto">
+            Record live or upload an MP3. Transcription continues on the server.
+          </p>
         </div>
-      </header>
 
-      <main className="flex-1 w-full px-4 py-10 flex flex-col items-center gap-6">
-        <Recorder />
-        <UploadRecording />
-      </main>
-    </div>
+        <div className="relative mt-6 flex flex-col items-center gap-4">
+          <Recorder />
+          <div className="divider-label w-full max-w-sm">or</div>
+          <UploadRecording />
+        </div>
+      </div>
+    </AppShell>
   );
 }

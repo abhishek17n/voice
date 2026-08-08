@@ -29,7 +29,7 @@ export default function TitleEditor({ recordingId, initialTitle, fallback }: Pro
         onChange={(e) => setTitle(e.target.value)}
         onBlur={save}
         onKeyDown={(e) => e.key === "Enter" && save()}
-        className="text-xl font-semibold w-full border-b border-gray-300 focus:outline-none focus:border-gray-900 bg-transparent pb-0.5"
+        className="w-full min-w-0 border-b border-bloom-400 bg-transparent pb-0.5 font-display text-[1.35rem] tracking-display text-ink-900 focus:outline-none sm:text-[1.5rem]"
         placeholder={fallback}
       />
     );
@@ -38,15 +38,15 @@ export default function TitleEditor({ recordingId, initialTitle, fallback }: Pro
   return (
     <button
       onClick={() => setEditing(true)}
-      className="text-xl font-semibold text-left hover:text-gray-600 transition-colors group flex items-center gap-2"
+      className="group flex max-w-full items-center gap-1.5 text-left font-display text-[1.35rem] tracking-display text-ink-900 transition-colors hover:text-bloom-700 sm:text-[1.5rem]"
     >
-      {title || fallback}
+      <span className="min-w-0">{title || fallback}</span>
       <svg
-        className="w-4 h-4 text-gray-300 group-hover:text-gray-400 flex-shrink-0"
+        className="h-4 w-4 shrink-0 text-ink-300 transition-colors group-hover:text-bloom-500"
         fill="none"
         viewBox="0 0 24 24"
         stroke="currentColor"
-        strokeWidth={2}
+        strokeWidth={1.8}
       >
         <path strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536M9 13l6-6 3 3-6 6H9v-3z" />
       </svg>

@@ -44,9 +44,7 @@ export default function UploadRecording() {
       const duration = await readDuration(file);
       const title = file.name.replace(/\.mp3$/i, "");
 
-      const { uploadId } = await fetch("/api/upload", { method: "POST" }).then(
-        (r) => r.json()
-      );
+      const { uploadId } = await fetch("/api/upload", { method: "POST" }).then((r) => r.json());
 
       for (let offset = 0; offset < file.size; offset += CHUNK_BYTES) {
         const chunk = file.slice(offset, offset + CHUNK_BYTES);
@@ -77,7 +75,7 @@ export default function UploadRecording() {
   }
 
   return (
-    <div className="flex flex-col items-center gap-2">
+    <div className="flex w-full max-w-sm flex-col items-center gap-2">
       <input
         ref={inputRef}
         type="file"
@@ -89,11 +87,30 @@ export default function UploadRecording() {
       <button
         onClick={() => inputRef.current?.click()}
         disabled={uploading}
-        className="text-sm font-medium text-emerald-600 hover:text-emerald-700 transition-colors disabled:opacity-50"
+        className="btn-secondary w-full !rounded-2xl !py-3.5"
       >
-        {uploading ? "Uploading…" : "Upload an MP3 instead"}
+        {uploading ? (
+          <>
+            <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+            </svg>
+            Uploading…
+          </>
+        ) : (
+          <>
+            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+            </svg>
+            Upload an MP3
+          </>
+        )}
       </button>
-      {error && <p className="text-sm text-red-500">{error}</p>}
+      {error && (
+        <div className="banner-danger w-full !py-2 !text-xs" role="alert">
+          {error}
+        </div>
+      )}
     </div>
   );
 }

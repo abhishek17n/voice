@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { BrandMark } from "@/components/AppShell";
 
 export default function LoginPage() {
   const [password, setPassword] = useState("");
@@ -29,44 +30,91 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen flex items-center justify-center">
-      <div className="w-full max-w-sm px-4">
-        <div className="bg-white rounded-3xl shadow-xl shadow-emerald-100 border border-emerald-100 overflow-hidden">
-          <div className="bg-gradient-to-br from-emerald-600 to-teal-600 px-8 py-8">
-            <div className="w-12 h-12 bg-white/20 rounded-2xl flex items-center justify-center mb-4">
-              <svg className="w-6 h-6 text-white" fill="currentColor" viewBox="0 0 24 24">
-                <circle cx="12" cy="12" r="6" />
-              </svg>
+    <main className="relative min-h-screen overflow-hidden">
+      <div className="pointer-events-none absolute inset-0">
+        <div className="absolute -left-24 -top-10 h-[28rem] w-[28rem] rounded-full bg-bloom-400/20 blur-3xl animate-shimmer" />
+        <div className="absolute -right-20 bottom-0 h-[24rem] w-[24rem] rounded-full bg-rec/12 blur-3xl" />
+        <div className="absolute left-1/3 top-1/2 h-56 w-56 -translate-y-1/2 rounded-full bg-white/40 blur-3xl" />
+      </div>
+
+      <div className="relative grid min-h-screen lg:grid-cols-[1.1fr_0.9fr]">
+        <section className="relative hidden flex-col justify-between overflow-hidden px-12 py-12 lg:flex xl:px-16">
+          <div className="absolute inset-6 rounded-[36px] border border-white/50 bg-white/25 shadow-glass backdrop-blur-sm" />
+          <div className="relative flex items-center gap-3">
+            <BrandMark />
+            <div>
+              <div className="text-[14px] font-semibold tracking-tight">Voice</div>
+              <div className="font-display text-[13px] italic text-ink-400">studio</div>
             </div>
-            <h1 className="text-2xl font-bold text-white">Voice</h1>
-            <p className="text-emerald-200 text-sm mt-1">Voice recording & transcription</p>
           </div>
 
-          <div className="px-8 py-8">
-            <p className="text-sm text-slate-500 mb-5">Enter your password to continue</p>
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password"
-                autoFocus
-                required
-                className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
-              />
-              {error && (
-                <p className="text-sm text-red-500 bg-red-50 px-3 py-2 rounded-lg">{error}</p>
-              )}
-              <button
-                type="submit"
-                disabled={loading || !password}
-                className="w-full bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl py-3 text-sm font-semibold hover:from-emerald-700 hover:to-teal-700 disabled:opacity-50 transition-all shadow-md shadow-emerald-200"
-              >
-                {loading ? "Checking…" : "Continue →"}
-              </button>
-            </form>
+          <div className="relative max-w-lg animate-rise">
+            <p className="page-kicker">Private workspace</p>
+            <h1 className="mt-4 font-display text-[3.6rem] leading-[1.02] tracking-display text-ink-900">
+              Record once.
+              <br />
+              <span className="italic text-bloom-600">Understand</span> forever.
+            </h1>
+            <p className="mt-6 max-w-sm text-[15px] leading-relaxed text-ink-500">
+              A calm place for meetings and thoughts — transcribed with care, then shaped into notes that last.
+            </p>
+            <div className="mt-8 flex flex-wrap gap-2">
+              <span className="chip-neutral">Local-first</span>
+              <span className="chip-neutral">Whisper</span>
+              <span className="chip-accent">Beautiful notes</span>
+            </div>
           </div>
-        </div>
+
+          <p className="relative text-[12px] text-ink-400">Your machine · Your voice · Your archive</p>
+        </section>
+
+        <section className="flex items-center justify-center px-4 py-12">
+          <div className="w-full max-w-[390px] animate-rise">
+            <div className="mb-8 flex flex-col items-center text-center lg:items-start lg:text-left">
+              <div className="mb-5 lg:hidden">
+                <BrandMark size="lg" />
+              </div>
+              <p className="page-kicker">Sign in</p>
+              <h2 className="mt-2 font-display text-[2.15rem] tracking-display text-ink-900">
+                Welcome <span className="italic text-bloom-600">back</span>
+              </h2>
+              <p className="mt-2 text-[14px] text-ink-500">Enter your password to open the studio.</p>
+            </div>
+
+            <div className="card p-7 sm:p-8 shadow-float">
+              <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+                <div>
+                  <label
+                    htmlFor="password"
+                    className="mb-2 block text-[10.5px] font-semibold uppercase tracking-[0.16em] text-ink-400"
+                  >
+                    Password
+                  </label>
+                  <input
+                    id="password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    autoFocus
+                    required
+                    className="field"
+                  />
+                </div>
+
+                {error && (
+                  <div className="banner-danger !py-2.5 !text-xs" role="alert">
+                    {error}
+                  </div>
+                )}
+
+                <button type="submit" disabled={loading || !password} className="btn-primary mt-1 w-full !py-3">
+                  {loading ? "Checking…" : "Enter studio"}
+                </button>
+              </form>
+            </div>
+          </div>
+        </section>
       </div>
     </main>
   );

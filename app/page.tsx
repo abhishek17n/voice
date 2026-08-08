@@ -4,6 +4,7 @@ import RecordingList from "@/components/RecordingList";
 import LogoutButton from "@/components/LogoutButton";
 import SettingsPanel from "@/components/SettingsPanel";
 import DriveBackupPanel from "@/components/DriveBackupPanel";
+import { AppShell } from "@/components/AppShell";
 
 export const dynamic = "force-dynamic";
 
@@ -34,45 +35,59 @@ export default async function Home() {
 
   const recordings = rows.map((r) => ({
     ...r,
-    transcript: r.transcript ? r.transcript.slice(0, 200) : null,
+    transcript: r.transcript ? r.transcript.slice(0, 220) : null,
   }));
 
-  return (
-    <div className="min-h-screen flex flex-col">
-      {/* Header */}
-      <header className="bg-gradient-to-r from-emerald-600 via-green-600 to-teal-600 shadow-lg shadow-emerald-200">
-        <div className="max-w-2xl mx-auto px-4 py-5 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 bg-white/20 rounded-xl flex items-center justify-center">
-              <svg className="w-5 h-5 text-white" fill="currentColor" viewBox="0 0 24 24">
-                <circle cx="12" cy="12" r="6" />
-              </svg>
-            </div>
-            <h1 className="text-xl font-bold text-white tracking-tight">Voice</h1>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              href="/record"
-              className="flex items-center gap-2 bg-white text-emerald-700 text-sm font-semibold px-4 py-2 rounded-full hover:bg-emerald-50 transition-colors shadow-sm"
-            >
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-              Record
-            </Link>
-            <SettingsPanel
-              initialModel={currentModel}
-              initialLanguage={currentLanguage}
-              initialBeamSize={currentBeamSize}
-            />
-            <DriveBackupPanel />
-            <LogoutButton />
-          </div>
-        </div>
-      </header>
+  const readyCount = recordings.filter((r) => r.status === "DONE" || r.transcript).length;
+  const processingCount = recordings.filter(
+    (r) => r.status === "QUEUED" || r.status === "PROCESSING"
+  ).length;
+  const totalSeconds = recordings.reduce((acc, r) => acc + (r.duration || 0), 0);
+  const hours = Math.floor(totalSeconds / 3600);
+  const mins = Math.floor((totalSeconds % 3600) / 60);
+  const durationLabel = hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
 
-      {/* Body */}
-      <main className="flex-1 max-w-2xl mx-auto w-full px-4 py-8">
+  return (
+    <AppShell
+      title="Library"
+      actions={
+        <>
+          <Link href="/record" className="btn-danger !py-1.5 !px-3 !text-[12px]">
+            <span className="relative flex h-1.5 w-1.5">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-50" />
+              <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
+            </span>
+            Record
+          </Link>
+          <SettingsPanel
+            initialModel={currentModel}
+            initialLanguage={currentLanguage}
+            initialBeamSize={currentBeamSize}
+          />
+          <DriveBackupPanel />
+          <LogoutButton />
+        </>
+      }
+    >
+      <div className="relative animate-rise">
+        <header className="relative mb-4 flex flex-col gap-3 sm:mb-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <h1 className="page-title">
+              Your <span className="italic text-bloom-600">recordings</span>
+            </h1>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="chip-neutral">{recordings.length} total</span>
+            <span className="chip-ok">{readyCount} ready</span>
+            <span className="chip-neutral">{durationLabel}</span>
+            {processingCount > 0 && (
+              <span className="chip-warn">{processingCount} live</span>
+            )}
+          </div>
+        </header>
+
         <RecordingList recordings={JSON.parse(JSON.stringify(recordings))} />
-      </main>
-    </div>
+      </div>
+    </AppShell>
   );
 }

@@ -17,7 +17,6 @@ function looksLikeHtml(value: string): boolean {
   return /<[a-z][\s\S]*>/i.test(value);
 }
 
-/** Legacy plain-text notes (pre-rich-text) render as escaped text with line breaks. */
 function toDisplayHtml(value: string): string {
   if (!value) return "";
   if (looksLikeHtml(value)) return value;
@@ -113,22 +112,17 @@ export default function NotesEditor({
     setGenerateError(null);
     setGenerateStatus(`Generating ${kindConfig.label.toLowerCase()}…`);
     try {
-      const res = await fetch(
-        `/api/recordings/${recordingId}/${kindConfig.generateSlug}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ provider }),
-        }
-      );
+      const res = await fetch(`/api/recordings/${recordingId}/${kindConfig.generateSlug}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider }),
+      });
       const data = (await res.json()) as Record<string, unknown> & {
         error?: string;
         chunkCount?: number;
       };
       if (!res.ok) {
-        throw new Error(
-          data.error || `Failed to generate ${kindConfig.label.toLowerCase()}`
-        );
+        throw new Error(data.error || `Failed to generate ${kindConfig.label.toLowerCase()}`);
       }
       const html = data[kindConfig.dbField] as string | undefined;
       if (editorRef.current && html != null) {
@@ -143,59 +137,40 @@ export default function NotesEditor({
     } catch (err) {
       setGenerateStatus(null);
       setGenerateError(
-        err instanceof Error
-          ? err.message
-          : `Failed to generate ${kindConfig.label.toLowerCase()}`
+        err instanceof Error ? err.message : `Failed to generate ${kindConfig.label.toLowerCase()}`
       );
     } finally {
       setGenerating(false);
     }
   }
 
-  const toolBtn =
-    "min-w-[1.75rem] text-xs font-semibold px-2 py-1.5 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-100 transition-colors";
+  const saveLabel = generating ? "Generating…" : saving ? "Saving…" : saved ? "Saved" : "Unsaved";
 
   return (
-    <div
-      className={`flex flex-col gap-3 ${
-        fillHeight ? "h-full min-h-0 overflow-y-auto" : ""
-      }`}
-    >
+    <div className={`flex flex-col gap-3 ${fillHeight ? "h-full min-h-0 overflow-y-auto" : ""}`}>
       <div className="flex items-center justify-between shrink-0 flex-wrap gap-2">
-        <div className="flex gap-1">
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("bold")} className={`${toolBtn} font-bold`} title="Bold">B</button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("italic")} className={`${toolBtn} italic`} title="Italic">I</button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("underline")} className={`${toolBtn} underline`} title="Underline">U</button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("formatBlock", "H2")} className={toolBtn} title="Heading">H</button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("formatBlock", "P")} className={toolBtn} title="Paragraph">¶</button>
-          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("insertUnorderedList")} className={toolBtn} title="Bullet list">• List</button>
+        <div className="flex gap-1 flex-wrap">
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("bold")} className="tool font-bold" title="Bold">B</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("italic")} className="tool italic" title="Italic">I</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("underline")} className="tool underline" title="Underline">U</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("formatBlock", "H2")} className="tool" title="Heading">H</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("formatBlock", "P")} className="tool" title="Paragraph">¶</button>
+          <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => exec("insertUnorderedList")} className="tool" title="Bullet list">• List</button>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs text-gray-400">
-            {generating
-              ? "Generating…"
-              : saving
-                ? "Saving…"
-                : saved
-                  ? "Saved"
-                  : "Unsaved changes"}
+          <span className={`text-[11px] font-medium ${saved && !saving && !generating ? "text-emerald-600" : "text-ink-400"}`}>
+            {saveLabel}
           </span>
-          <button
-            onClick={copyToClipboard}
-            className="text-xs px-3 py-1.5 rounded-md border border-emerald-200 text-emerald-600 hover:bg-emerald-50 transition-colors"
-          >
+          <button onClick={copyToClipboard} className="btn-secondary !px-3 !py-1.5 !text-xs">
             Copy
           </button>
-          <button
-            onClick={downloadHtml}
-            className="text-xs px-3 py-1.5 rounded-md bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:from-emerald-700 hover:to-teal-700 transition-all shadow-sm shadow-emerald-200"
-          >
+          <button onClick={downloadHtml} className="btn-primary !px-3 !py-1.5 !text-xs">
             Download
           </button>
         </div>
       </div>
 
-      <div className="flex items-center gap-2 shrink-0 flex-wrap">
+      <div className="flex items-center gap-2 shrink-0 flex-wrap rounded-2xl border border-white/70 bg-parchment-50/80 p-2">
         <label className="sr-only" htmlFor={`ollama-provider-${kindConfig.kind}-${recordingId}`}>
           Ollama provider
         </label>
@@ -204,7 +179,7 @@ export default function NotesEditor({
           value={provider}
           onChange={(e) => setProvider(e.target.value as OllamaProvider)}
           disabled={generating}
-          className="text-xs font-medium border border-slate-200 rounded-md px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-400 disabled:opacity-50"
+          className="text-xs font-medium border border-ink-200/80 rounded-xl px-2.5 py-1.5 bg-white text-ink-700 focus:outline-none disabled:opacity-50"
         >
           <option value="cloud">Ollama Cloud</option>
           <option value="gcp">Ollama GCP</option>
@@ -213,20 +188,16 @@ export default function NotesEditor({
           type="button"
           onClick={generateNotes}
           disabled={generating || !hasTranscript}
-          title={
-            !hasTranscript
-              ? "Transcript required before generating"
-              : kindConfig.pipelineHint
-          }
-          className="text-xs font-semibold px-3 py-1.5 rounded-md border border-violet-200 text-violet-700 bg-violet-50 hover:bg-violet-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          title={!hasTranscript ? "Transcript required before generating" : kindConfig.pipelineHint}
+          className="btn-accent !px-3.5 !py-2 !text-xs"
         >
           {generating ? "Generating…" : kindConfig.generateButtonLabel}
         </button>
         {generateStatus && !generateError && (
-          <span className="text-xs text-slate-500">{generateStatus}</span>
+          <span className="text-xs text-ink-500">{generateStatus}</span>
         )}
         {generateError && (
-          <span className="text-xs text-red-500 max-w-full sm:max-w-md" role="alert">
+          <span className="text-xs text-rose-600 max-w-full sm:max-w-md" role="alert">
             {generateError}
           </span>
         )}
@@ -239,7 +210,7 @@ export default function NotesEditor({
         onInput={handleInput}
         onBlur={handleBlur}
         data-placeholder={kindConfig.placeholder}
-        className={`study-notes-editor w-full rounded-xl border border-slate-200 p-4 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-transparent bg-white overflow-auto ${
+        className={`study-notes-editor w-full rounded-2xl border border-ink-200/70 p-4 sm:p-5 focus:outline-none focus:border-bloom-400 focus:shadow-[0_0_0_4px_rgba(133,88,245,0.12)] bg-white/95 overflow-auto shadow-soft ${
           fillHeight ? "flex-1 min-h-[12rem]" : "min-h-[24rem]"
         } ${generating ? "opacity-60 pointer-events-none" : ""}`}
       />

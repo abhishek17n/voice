@@ -15,16 +15,41 @@ type Tab =
   | "short"
   | "split";
 
-const TABS: { id: Tab; label: string }[] = [
+const TABS: { id: Tab; label: string; short?: string }[] = [
+  { id: "split", label: "Side by side", short: "Split" },
   { id: "transcript", label: "Transcript" },
-  { id: "study", label: NOTES_KIND_CONFIGS.study.label },
-  { id: "meeting", label: NOTES_KIND_CONFIGS.meeting.label },
-  { id: "actions", label: NOTES_KIND_CONFIGS.actions.label },
-  { id: "structured", label: NOTES_KIND_CONFIGS.structured.label },
-  { id: "detailed", label: NOTES_KIND_CONFIGS.detailed.label },
-  { id: "short", label: NOTES_KIND_CONFIGS.short.label },
-  { id: "split", label: "Side by side" },
+  { id: "study", label: NOTES_KIND_CONFIGS.study.label, short: "Study" },
+  { id: "meeting", label: NOTES_KIND_CONFIGS.meeting.label, short: "Minutes" },
+  { id: "actions", label: NOTES_KIND_CONFIGS.actions.label, short: "Actions" },
+  { id: "structured", label: NOTES_KIND_CONFIGS.structured.label, short: "Structure" },
+  { id: "detailed", label: NOTES_KIND_CONFIGS.detailed.label, short: "Detailed" },
+  { id: "short", label: NOTES_KIND_CONFIGS.short.label, short: "Short" },
 ];
+
+function PanelShell({
+  title,
+  children,
+  className = "",
+  accent,
+}: {
+  title: string;
+  children: React.ReactNode;
+  className?: string;
+  accent?: boolean;
+}) {
+  return (
+    <section
+      role="tabpanel"
+      className={`card flex flex-col overflow-hidden ${className}`}
+    >
+      <div className="flex items-center justify-between border-b border-ink-100/80 bg-gradient-to-r from-parchment-50/80 to-white/50 px-4 py-3 sm:px-5 shrink-0">
+        <h2 className="font-display text-[15px] tracking-tight text-ink-800">{title}</h2>
+        {accent && <span className="chip-accent">AI</span>}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col p-4 sm:p-5 scroll-thin">{children}</div>
+    </section>
+  );
+}
 
 export default function NotesTabs({
   recordingId,
@@ -49,12 +74,8 @@ export default function NotesTabs({
   const hasTranscript = Boolean(transcript?.trim());
 
   return (
-    <div className="flex flex-col gap-3 flex-1 min-h-[70vh] lg:min-h-[calc(100vh-16rem)]">
-      <div
-        role="tablist"
-        aria-label="Transcript and notes"
-        className="flex items-center gap-1 bg-white/80 border border-emerald-50 rounded-full p-1 shadow-sm shadow-emerald-50 w-fit max-w-full overflow-x-auto shrink-0"
-      >
+    <div className="flex flex-col gap-2.5 flex-1 min-h-[60vh] lg:min-h-[calc(100vh-11rem)]">
+      <div role="tablist" aria-label="Transcript and notes" className="tab-bar shrink-0 w-fit max-w-full">
         {TABS.map((t) => {
           const active = tab === t.id;
           return (
@@ -64,13 +85,11 @@ export default function NotesTabs({
               type="button"
               aria-selected={active}
               onClick={() => setTab(t.id)}
-              className={`text-xs font-semibold px-4 py-2 rounded-full whitespace-nowrap transition-all ${
-                active
-                  ? "bg-emerald-600 text-white shadow-sm"
-                  : "text-slate-600 hover:bg-slate-100"
-              }`}
+              className={active ? "tab-on" : "tab-off"}
+              title={t.label}
             >
-              {t.label}
+              <span className="sm:hidden">{t.short ?? t.label}</span>
+              <span className="hidden sm:inline">{t.label}</span>
             </button>
           );
         })}
@@ -78,50 +97,14 @@ export default function NotesTabs({
 
       {tab === "split" && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 flex-1 min-h-0">
-          <section className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col min-h-[50vh] lg:min-h-0 overflow-hidden">
-            <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">Transcript</p>
-            <div className="flex-1 min-h-0 flex flex-col">
-              <TranscriptEditor recordingId={recordingId} initialText={transcript} fillHeight />
-            </div>
-          </section>
-          <section className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col min-h-[50vh] lg:min-h-0 overflow-auto">
-            <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
-              {NOTES_KIND_CONFIGS.study.label}
-            </p>
-            <div className="flex-1 min-h-0 flex flex-col">
-              <NotesEditor
-                recordingId={recordingId}
-                initialHtml={studyNotes}
-                fillHeight
-                hasTranscript={hasTranscript}
-                kindConfig={NOTES_KIND_CONFIGS.study}
-              />
-            </div>
-          </section>
-        </div>
-      )}
-
-      {tab === "transcript" && (
-        <section
-          role="tabpanel"
-          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-hidden"
-        >
-          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">Transcript</p>
-          <div className="flex-1 min-h-0 flex flex-col">
+          <PanelShell title="Transcript" className="min-h-[50vh] lg:min-h-0">
             <TranscriptEditor recordingId={recordingId} initialText={transcript} fillHeight />
-          </div>
-        </section>
-      )}
-
-      {tab === "study" && (
-        <section
-          role="tabpanel"
-          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
-        >
-          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
-            {NOTES_KIND_CONFIGS.study.label}
-          </p>
-          <div className="flex-1 min-h-0 flex flex-col">
+          </PanelShell>
+          <PanelShell
+            title={NOTES_KIND_CONFIGS.study.label}
+            className="min-h-[50vh] lg:min-h-0 overflow-auto"
+            accent
+          >
             <NotesEditor
               recordingId={recordingId}
               initialHtml={studyNotes}
@@ -129,108 +112,50 @@ export default function NotesTabs({
               hasTranscript={hasTranscript}
               kindConfig={NOTES_KIND_CONFIGS.study}
             />
-          </div>
-        </section>
+          </PanelShell>
+        </div>
+      )}
+
+      {tab === "transcript" && (
+        <PanelShell title="Transcript" className="flex-1 min-h-[50vh]">
+          <TranscriptEditor recordingId={recordingId} initialText={transcript} fillHeight />
+        </PanelShell>
+      )}
+
+      {tab === "study" && (
+        <PanelShell title={NOTES_KIND_CONFIGS.study.label} className="flex-1 min-h-[50vh] overflow-auto" accent>
+          <NotesEditor recordingId={recordingId} initialHtml={studyNotes} fillHeight hasTranscript={hasTranscript} kindConfig={NOTES_KIND_CONFIGS.study} />
+        </PanelShell>
       )}
 
       {tab === "meeting" && (
-        <section
-          role="tabpanel"
-          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
-        >
-          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
-            {NOTES_KIND_CONFIGS.meeting.label}
-          </p>
-          <div className="flex-1 min-h-0 flex flex-col">
-            <NotesEditor
-              recordingId={recordingId}
-              initialHtml={meetingNotes}
-              fillHeight
-              hasTranscript={hasTranscript}
-              kindConfig={NOTES_KIND_CONFIGS.meeting}
-            />
-          </div>
-        </section>
+        <PanelShell title={NOTES_KIND_CONFIGS.meeting.label} className="flex-1 min-h-[50vh] overflow-auto" accent>
+          <NotesEditor recordingId={recordingId} initialHtml={meetingNotes} fillHeight hasTranscript={hasTranscript} kindConfig={NOTES_KIND_CONFIGS.meeting} />
+        </PanelShell>
       )}
 
       {tab === "actions" && (
-        <section
-          role="tabpanel"
-          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
-        >
-          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
-            {NOTES_KIND_CONFIGS.actions.label}
-          </p>
-          <div className="flex-1 min-h-0 flex flex-col">
-            <NotesEditor
-              recordingId={recordingId}
-              initialHtml={keyPoints}
-              fillHeight
-              hasTranscript={hasTranscript}
-              kindConfig={NOTES_KIND_CONFIGS.actions}
-            />
-          </div>
-        </section>
+        <PanelShell title={NOTES_KIND_CONFIGS.actions.label} className="flex-1 min-h-[50vh] overflow-auto" accent>
+          <NotesEditor recordingId={recordingId} initialHtml={keyPoints} fillHeight hasTranscript={hasTranscript} kindConfig={NOTES_KIND_CONFIGS.actions} />
+        </PanelShell>
       )}
 
       {tab === "structured" && (
-        <section
-          role="tabpanel"
-          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
-        >
-          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
-            {NOTES_KIND_CONFIGS.structured.label}
-          </p>
-          <div className="flex-1 min-h-0 flex flex-col">
-            <NotesEditor
-              recordingId={recordingId}
-              initialHtml={structuredNotes}
-              fillHeight
-              hasTranscript={hasTranscript}
-              kindConfig={NOTES_KIND_CONFIGS.structured}
-            />
-          </div>
-        </section>
+        <PanelShell title={NOTES_KIND_CONFIGS.structured.label} className="flex-1 min-h-[50vh] overflow-auto" accent>
+          <NotesEditor recordingId={recordingId} initialHtml={structuredNotes} fillHeight hasTranscript={hasTranscript} kindConfig={NOTES_KIND_CONFIGS.structured} />
+        </PanelShell>
       )}
 
       {tab === "detailed" && (
-        <section
-          role="tabpanel"
-          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
-        >
-          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
-            {NOTES_KIND_CONFIGS.detailed.label}
-          </p>
-          <div className="flex-1 min-h-0 flex flex-col">
-            <NotesEditor
-              recordingId={recordingId}
-              initialHtml={detailedSummary}
-              fillHeight
-              hasTranscript={hasTranscript}
-              kindConfig={NOTES_KIND_CONFIGS.detailed}
-            />
-          </div>
-        </section>
+        <PanelShell title={NOTES_KIND_CONFIGS.detailed.label} className="flex-1 min-h-[50vh] overflow-auto" accent>
+          <NotesEditor recordingId={recordingId} initialHtml={detailedSummary} fillHeight hasTranscript={hasTranscript} kindConfig={NOTES_KIND_CONFIGS.detailed} />
+        </PanelShell>
       )}
 
       {tab === "short" && (
-        <section
-          role="tabpanel"
-          className="bg-white rounded-2xl border border-emerald-50 shadow-sm shadow-emerald-50 p-5 flex flex-col flex-1 min-h-[50vh] overflow-auto"
-        >
-          <p className="text-sm font-semibold text-slate-700 mb-3 shrink-0">
-            {NOTES_KIND_CONFIGS.short.label}
-          </p>
-          <div className="flex-1 min-h-0 flex flex-col">
-            <NotesEditor
-              recordingId={recordingId}
-              initialHtml={shortSummary}
-              fillHeight
-              hasTranscript={hasTranscript}
-              kindConfig={NOTES_KIND_CONFIGS.short}
-            />
-          </div>
-        </section>
+        <PanelShell title={NOTES_KIND_CONFIGS.short.label} className="flex-1 min-h-[50vh] overflow-auto" accent>
+          <NotesEditor recordingId={recordingId} initialHtml={shortSummary} fillHeight hasTranscript={hasTranscript} kindConfig={NOTES_KIND_CONFIGS.short} />
+        </PanelShell>
       )}
     </div>
   );

@@ -92,9 +92,9 @@ export default function DriveBackupPanel() {
       <button
         onClick={() => setOpen((o) => !o)}
         title="Backup / restore via Google Drive"
-        className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors"
+        className={`btn-icon ${open ? "btn-icon-active" : ""}`}
       >
-        <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
           <path
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -104,36 +104,35 @@ export default function DriveBackupPanel() {
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-72 bg-white rounded-2xl shadow-xl shadow-emerald-100 border border-emerald-50 p-4 z-50 text-slate-700">
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Google Drive backup</p>
+        <div className="dropdown w-80">
+          <p className="text-sm font-semibold text-ink-900">Google Drive backup</p>
+          <p className="mt-1 mb-4 text-[12px] leading-relaxed text-ink-400">
+            Snapshot your database and recordings.
+          </p>
 
-          {loading && <p className="text-xs text-slate-400">Loading…</p>}
+          {loading && <p className="text-xs text-ink-400">Loading…</p>}
 
           {!loading && configured === false && (
-            <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2 mb-2 whitespace-pre-wrap break-words">
+            <div className="banner-warn mb-2 !py-2 !text-xs whitespace-pre-wrap break-words">
               {setupHelp || "Not set up yet."}
             </div>
           )}
 
           {!loading && configured && (
             <>
-              <button
-                onClick={backupNow}
-                disabled={backingUp}
-                className="w-full text-xs font-semibold py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 transition-colors mb-3"
-              >
+              <button onClick={backupNow} disabled={backingUp} className="btn-primary mb-4 w-full !py-2.5 !text-xs">
                 {backingUp ? "Backing up…" : "Back up now"}
               </button>
 
-              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Restore</p>
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-400">Restore</p>
               {backups.length === 0 ? (
-                <p className="text-xs text-slate-400 mb-2">No backups yet.</p>
+                <p className="mb-2 text-xs text-ink-400">No backups yet.</p>
               ) : (
                 <>
                   <select
                     value={selectedId}
                     onChange={(e) => setSelectedId(e.target.value)}
-                    className="w-full text-xs border border-slate-200 rounded-lg px-2 py-1.5 mb-2 bg-white"
+                    className="field mb-2 !py-2 text-xs"
                   >
                     <option value="">Choose a backup…</option>
                     {backups.map((b) => (
@@ -142,28 +141,28 @@ export default function DriveBackupPanel() {
                       </option>
                     ))}
                   </select>
-                  <label className="flex items-start gap-2 text-[11px] text-slate-500 mb-1.5">
+                  <label className="mb-1.5 flex items-start gap-2 text-[11px] text-ink-500">
                     <input
                       type="checkbox"
                       checked={wipeRecordings}
                       onChange={(e) => setWipeRecordings(e.target.checked)}
-                      className="mt-0.5"
+                      className="mt-0.5 rounded border-ink-300 text-bloom-600"
                     />
                     Delete recordings not in this backup
                   </label>
-                  <label className="flex items-start gap-2 text-[11px] text-slate-500 mb-2">
+                  <label className="mb-3 flex items-start gap-2 text-[11px] text-ink-500">
                     <input
                       type="checkbox"
                       checked={confirmed}
                       onChange={(e) => setConfirmed(e.target.checked)}
-                      className="mt-0.5"
+                      className="mt-0.5 rounded border-ink-300 text-bloom-600"
                     />
                     I understand this overwrites the database
                   </label>
                   <button
                     onClick={restore}
                     disabled={!selectedId || !confirmed || restoringId !== null}
-                    className="w-full text-xs font-semibold py-2 rounded-lg bg-slate-700 text-white hover:bg-slate-800 disabled:opacity-40 transition-colors"
+                    className="btn-secondary w-full !bg-ink-900 !text-white !border-ink-900 hover:!bg-ink-800 !text-xs !py-2.5"
                   >
                     {restoringId ? "Restoring…" : "Restore"}
                   </button>
@@ -172,7 +171,7 @@ export default function DriveBackupPanel() {
             </>
           )}
 
-          {message && <p className="text-[11px] text-slate-500 mt-2">{message}</p>}
+          {message && <p className="mt-3 text-[11px] leading-relaxed text-ink-500">{message}</p>}
         </div>
       )}
     </div>

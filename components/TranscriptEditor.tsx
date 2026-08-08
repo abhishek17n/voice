@@ -17,7 +17,6 @@ export default function TranscriptEditor({
   const [saved, setSaved] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Sync incoming partial transcript updates while user hasn't made local edits
   useEffect(() => {
     if (saved) setText(initialText);
   }, [initialText]);
@@ -62,23 +61,19 @@ export default function TranscriptEditor({
     URL.revokeObjectURL(url);
   }
 
+  const saveLabel = saving ? "Saving…" : saved ? "Saved" : "Unsaved";
+
   return (
     <div className={`flex flex-col gap-3 ${fillHeight ? "h-full min-h-0" : ""}`}>
       <div className="flex items-center justify-between shrink-0">
-        <span className="text-xs text-gray-400">
-          {saving ? "Saving…" : saved ? "Saved" : "Unsaved changes"}
+        <span className={`text-[11px] font-medium ${saved && !saving ? "text-emerald-600" : "text-ink-400"}`}>
+          {saveLabel}
         </span>
         <div className="flex gap-2">
-          <button
-            onClick={copyToClipboard}
-            className="text-xs px-3 py-1.5 rounded-md border border-emerald-200 text-emerald-600 hover:bg-emerald-50 transition-colors"
-          >
+          <button onClick={copyToClipboard} className="btn-secondary !px-3 !py-1.5 !text-xs">
             Copy
           </button>
-          <button
-            onClick={downloadTxt}
-            className="text-xs px-3 py-1.5 rounded-md bg-gradient-to-r from-emerald-600 to-teal-600 text-white hover:from-emerald-700 hover:to-teal-700 transition-all shadow-sm shadow-emerald-200"
-          >
+          <button onClick={downloadTxt} className="btn-primary !px-3 !py-1.5 !text-xs">
             Download .txt
           </button>
         </div>
@@ -90,10 +85,8 @@ export default function TranscriptEditor({
         onBlur={handleBlur}
         rows={fillHeight ? undefined : 16}
         placeholder="Transcript will appear here…"
-        className={`w-full rounded-xl border border-slate-200 p-4 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-emerald-400 focus:border-transparent bg-white ${
-          fillHeight
-            ? "flex-1 min-h-[20rem] resize-none"
-            : "resize-none"
+        className={`w-full rounded-2xl border border-ink-200/70 p-4 sm:p-5 text-[14.5px] leading-relaxed text-ink-800 focus:outline-none focus:border-bloom-400 focus:shadow-[0_0_0_4px_rgba(133,88,245,0.12)] bg-white/95 placeholder:text-ink-400 shadow-soft ${
+          fillHeight ? "flex-1 min-h-[20rem] resize-none" : "resize-none"
         }`}
       />
     </div>

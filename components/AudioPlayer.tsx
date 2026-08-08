@@ -6,22 +6,21 @@ export default function AudioPlayer({ recordingId }: { recordingId: string }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
 
   function togglePlay() {
     const audio = audioRef.current;
     if (!audio) return;
-    if (playing) {
-      audio.pause();
-    } else {
-      audio.play();
-    }
+    if (playing) audio.pause();
+    else audio.play();
     setPlaying(!playing);
   }
 
   function onTimeUpdate() {
     const audio = audioRef.current;
     if (!audio || !audio.duration) return;
+    setCurrent(audio.currentTime);
     setProgress((audio.currentTime / audio.duration) * 100);
   }
 
@@ -31,9 +30,9 @@ export default function AudioPlayer({ recordingId }: { recordingId: string }) {
 
   function seek(e: React.MouseEvent<HTMLDivElement>) {
     const audio = audioRef.current;
-    if (!audio) return;
+    if (!audio || !audio.duration) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const pct = (e.clientX - rect.left) / rect.width;
+    const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
     audio.currentTime = pct * audio.duration;
   }
 
@@ -45,7 +44,7 @@ export default function AudioPlayer({ recordingId }: { recordingId: string }) {
   }
 
   return (
-    <div className="flex items-center gap-3 w-full">
+    <div className="flex items-center gap-4 w-full">
       <audio
         ref={audioRef}
         src={`/api/recordings/${recordingId}/audio`}
@@ -57,42 +56,61 @@ export default function AudioPlayer({ recordingId }: { recordingId: string }) {
 
       <button
         onClick={togglePlay}
-        className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 hover:from-emerald-600 hover:to-teal-700 flex items-center justify-center flex-shrink-0 transition-all shadow-md shadow-emerald-200"
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition-all hover:brightness-110 active:scale-95"
+        style={{
+          background: "linear-gradient(145deg, #1f1a14, #2e261e)",
+          boxShadow: "0 1px 0 rgba(255,255,255,0.12) inset, 0 8px 18px rgba(20,17,14,0.2)",
+        }}
         aria-label={playing ? "Pause" : "Play"}
       >
         {playing ? (
-          <svg className="w-4 h-4 text-white" fill="currentColor" viewBox="0 0 24 24">
-            <rect x="6" y="4" width="4" height="16" />
-            <rect x="14" y="4" width="4" height="16" />
+          <svg className="h-3.5 w-3.5" fill="currentColor" viewBox="0 0 24 24">
+            <rect x="6" y="4" width="4" height="16" rx="1" />
+            <rect x="14" y="4" width="4" height="16" rx="1" />
           </svg>
         ) : (
-          <svg className="w-4 h-4 text-white" fill="currentColor" viewBox="0 0 24 24">
-            <polygon points="5,3 19,12 5,21" />
+          <svg className="ml-0.5 h-3.5 w-3.5" fill="currentColor" viewBox="0 0 24 24">
+            <path d="M8 5.14v13.72a1 1 0 001.5.86l11-6.86a1 1 0 000-1.72l-11-6.86A1 1 0 008 5.14z" />
           </svg>
         )}
       </button>
 
-      <div
-        className="flex-1 h-2 bg-emerald-100 rounded-full cursor-pointer relative"
-        onClick={seek}
-      >
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div
-          className="absolute left-0 top-0 h-full bg-gradient-to-r from-emerald-500 to-teal-500 rounded-full transition-all"
-          style={{ width: `${progress}%` }}
-        />
+          className="group relative h-1.5 cursor-pointer rounded-full bg-ink-200/60"
+          onClick={seek}
+          role="slider"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progress)}
+          aria-label="Seek"
+        >
+          <div
+            className="absolute left-0 top-0 h-full rounded-full transition-[width]"
+            style={{
+              width: `${progress}%`,
+              background: "linear-gradient(90deg, #8558f5, #6b3fe0)",
+            }}
+          />
+          <div
+            className="absolute top-1/2 h-3 w-3 -translate-y-1/2 rounded-full border-2 border-white bg-bloom-600 opacity-0 shadow-sm transition-opacity group-hover:opacity-100"
+            style={{ left: `calc(${progress}% - 6px)` }}
+          />
+        </div>
+        <div className="flex justify-between font-mono text-[10.5px] font-medium tabular-nums text-ink-400">
+          <span>{fmt(current)}</span>
+          <span>{fmt(duration)}</span>
+        </div>
       </div>
-
-      <span className="text-xs text-gray-400 tabular-nums w-10 text-right">
-        {fmt(duration)}
-      </span>
 
       <a
         href={`/api/recordings/${recordingId}/download`}
         download
-        className="p-1.5 rounded-lg hover:bg-emerald-50 text-emerald-300 hover:text-emerald-600 transition-colors flex-shrink-0"
+        className="btn-icon shrink-0"
         aria-label="Download as MP3"
+        title="Download MP3"
       >
-        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+        <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
         </svg>
       </a>

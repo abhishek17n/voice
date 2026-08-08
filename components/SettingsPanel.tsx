@@ -22,9 +22,9 @@ const LANGUAGES = [
 ];
 
 const BEAM_SIZES = [
-  { value: "1", label: "1", hint: "Fastest (greedy)" },
+  { value: "1", label: "1", hint: "Fastest" },
   { value: "3", label: "3", hint: "Balanced" },
-  { value: "5", label: "5", hint: "Most thorough (default)" },
+  { value: "5", label: "5", hint: "Thorough" },
 ];
 
 export default function SettingsPanel({
@@ -85,26 +85,29 @@ export default function SettingsPanel({
       <button
         onClick={() => setOpen((o) => !o)}
         title="Transcription settings"
-        className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors"
+        className={`btn-icon ${open ? "btn-icon-active" : ""}`}
       >
-        <svg className="w-4 h-4 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
           <path strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
           <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
         </svg>
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full mt-2 w-52 bg-white rounded-2xl shadow-xl shadow-emerald-100 border border-emerald-50 p-4 z-50">
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Whisper model</p>
-          <div className="flex gap-1 mb-4">
+        <div className="dropdown w-72">
+          <p className="text-sm font-semibold text-ink-900">Transcription</p>
+          <p className="mt-1 mb-4 text-[12px] leading-relaxed text-ink-400">
+            Applies to new recordings and retries.
+          </p>
+
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-400">Model</p>
+          <div className="mb-4 grid grid-cols-3 gap-1">
             {MODELS.map((m) => (
               <button
                 key={m.value}
                 onClick={() => saveModel(m.value)}
-                className={`flex-1 text-xs font-semibold py-1.5 rounded-lg transition-all ${
-                  model === m.value
-                    ? "bg-emerald-600 text-white shadow-sm"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                className={`rounded-xl py-2 text-xs font-semibold transition-all ${
+                  model === m.value ? "bg-ink-900 text-white" : "bg-ink-100 text-ink-600 hover:bg-ink-200"
                 }`}
               >
                 {m.label}
@@ -112,29 +115,24 @@ export default function SettingsPanel({
             ))}
           </div>
 
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Language</p>
-          <select
-            value={language}
-            onChange={saveLanguage}
-            className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-400 bg-white text-slate-700 mb-4"
-          >
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-400">Language</p>
+          <select value={language} onChange={saveLanguage} className="field mb-4 !py-2 text-sm">
             {LANGUAGES.map((l) => (
-              <option key={l.value} value={l.value}>{l.label}</option>
+              <option key={l.value} value={l.value}>
+                {l.label}
+              </option>
             ))}
           </select>
 
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">Beam size</p>
-          <p className="text-[10px] text-slate-400 mb-2">Lower is faster; higher is more thorough</p>
-          <div className="flex gap-1">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-400">Beam size</p>
+          <div className="grid grid-cols-3 gap-1">
             {BEAM_SIZES.map((b) => (
               <button
                 key={b.value}
                 onClick={() => saveBeamSize(b.value)}
                 title={b.hint}
-                className={`flex-1 text-xs font-semibold py-1.5 rounded-lg transition-all ${
-                  beamSize === b.value
-                    ? "bg-emerald-600 text-white shadow-sm"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                className={`rounded-xl py-2 text-xs font-semibold transition-all ${
+                  beamSize === b.value ? "bg-ink-900 text-white" : "bg-ink-100 text-ink-600 hover:bg-ink-200"
                 }`}
               >
                 {b.label}

@@ -10,12 +10,23 @@ const MIN_LIVE_TRANSCRIBE_WINDOW_SECONDS = 5;
 type State = "idle" | "recording" | "stopping";
 
 function getSupportedMimeType(): string {
-  const types = [
-    "audio/webm;codecs=opus",
-    "audio/webm",
-    "audio/mp4",
-  ];
+  const types = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
   return types.find((t) => MediaRecorder.isTypeSupported(t)) ?? "";
+}
+
+function Waveform() {
+  const delays = [0, 0.12, 0.24, 0.08, 0.18, 0.3, 0.05, 0.2, 0.14];
+  return (
+    <div className="flex h-11 items-end justify-center gap-[3px]" aria-hidden>
+      {delays.map((d, i) => (
+        <span
+          key={i}
+          className="wave-bar h-full"
+          style={{ animationDelay: `${d}s`, opacity: 0.55 + (i % 3) * 0.12 }}
+        />
+      ))}
+    </div>
+  );
 }
 
 export default function Recorder() {
@@ -96,7 +107,7 @@ export default function Recorder() {
         setLiveTranscript((prev) => (prev ? `${prev} ${text}` : text));
       }
     } catch {
-      // leave lastTranscribedSecondsRef unchanged so the next tick retries with a wider window
+      // retry
     } finally {
       isLiveTranscribingRef.current = false;
     }
@@ -118,11 +129,10 @@ export default function Recorder() {
       uploadIdRef.current = uploadId;
       chunksRef.current = [];
 
-      // Prevent screen lock during recording
       try {
         wakeLockRef.current = await navigator.wakeLock.request("screen");
       } catch {
-        // not supported or denied — non-critical
+        // optional
       }
 
       const mimeType = getSupportedMimeType();
@@ -152,14 +162,11 @@ export default function Recorder() {
         await flush();
 
         try {
-          const res = await fetch(
-            `/api/upload/${uploadIdRef.current}/complete`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ duration }),
-            }
-          );
+          const res = await fetch(`/api/upload/${uploadIdRef.current}/complete`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ duration }),
+          });
           if (!res.ok) throw new Error("complete failed");
           const { id } = await res.json();
           router.push(`/transcript/${id}`);
@@ -191,68 +198,121 @@ export default function Recorder() {
   }
 
   return (
-    <div className="w-full flex flex-col items-center gap-6">
-      <div className="bg-white rounded-3xl shadow-xl shadow-emerald-100 border border-emerald-50 p-12 flex flex-col items-center gap-6 w-full max-w-sm">
+    <div className="w-full flex flex-col items-center gap-4">
+      <div
+        className={`card relative w-full max-w-sm overflow-hidden px-6 py-8 shadow-float ${
+          state === "recording" ? "ring-1 ring-rec/20" : ""
+        }`}
+      >
         {state === "recording" && (
-          <div className="text-4xl font-mono font-semibold text-red-500 tabular-nums">
-            {formatTime(seconds)}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-rec-soft/80 via-transparent to-transparent" />
+        )}
+        <div className="pointer-events-none absolute -right-10 -top-10 h-32 w-32 rounded-full bg-bloom-300/15 blur-2xl" />
+
+        <div className="relative flex flex-col items-center gap-5">
+          {state === "recording" && (
+            <div className="text-center">
+              <div className="font-mono text-[2.65rem] font-medium tabular-nums tracking-tight text-rec">
+                {formatTime(seconds)}
+              </div>
+              <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-rec/75">
+                Recording
+              </p>
+            </div>
+          )}
+
+          {state === "stopping" && (
+            <p className="text-[13.5px] font-medium text-ink-500 animate-pulse">Finishing upload…</p>
+          )}
+
+          <div className="relative flex h-28 w-28 items-center justify-center">
+            {state === "recording" && (
+              <>
+                <span className="absolute inset-0 rounded-full bg-rec/15 animate-pulse-ring" />
+                <span
+                  className="absolute inset-0 rounded-full bg-rec/10 animate-pulse-ring"
+                  style={{ animationDelay: "0.6s" }}
+                />
+              </>
+            )}
+
+            {state === "idle" && (
+              <button
+                onClick={startRecording}
+                className="relative z-10 flex h-[5.5rem] w-[5.5rem] items-center justify-center rounded-full text-white transition-transform hover:scale-[1.04] active:scale-95"
+                style={{
+                  background: "linear-gradient(145deg, #e85d6d 0%, #d94a5b 50%, #c23a4c 100%)",
+                  boxShadow:
+                    "0 1px 0 rgba(255,255,255,0.25) inset, 0 16px 40px rgba(217,74,91,0.38)",
+                }}
+                aria-label="Start recording"
+              >
+                <span className="h-6 w-6 rounded-full bg-white shadow-sm" />
+              </button>
+            )}
+
+            {state === "recording" && (
+              <button
+                onClick={stopRecording}
+                className="relative z-10 flex h-[5.5rem] w-[5.5rem] items-center justify-center rounded-full text-white transition-transform hover:scale-[1.04] active:scale-95"
+                style={{
+                  background: "linear-gradient(145deg, #e85d6d 0%, #d94a5b 50%, #c23a4c 100%)",
+                  boxShadow:
+                    "0 1px 0 rgba(255,255,255,0.25) inset, 0 16px 40px rgba(217,74,91,0.42)",
+                }}
+                aria-label="Stop recording"
+              >
+                <span className="h-6 w-6 rounded-md bg-white shadow-sm" />
+              </button>
+            )}
+
+            {state === "stopping" && (
+              <div className="flex h-[5.5rem] w-[5.5rem] items-center justify-center rounded-full bg-bloom-50 ring-1 ring-bloom-100">
+                <svg className="h-8 w-8 animate-spin text-bloom-600" viewBox="0 0 24 24" fill="none">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
+                </svg>
+              </div>
+            )}
           </div>
-        )}
 
-        {state === "stopping" && (
-          <p className="text-slate-500 text-sm animate-pulse">Finishing…</p>
-        )}
+          {state === "recording" && <Waveform />}
 
-        {state === "idle" && (
-          <button
-            onClick={startRecording}
-            className="w-20 h-20 rounded-full bg-red-500 hover:bg-red-600 flex items-center justify-center shadow-lg transition-colors"
-            aria-label="Start recording"
-          >
-            <span className="w-6 h-6 rounded-full bg-white" />
-          </button>
-        )}
+          {state === "idle" && (
+            <>
+              <p className="font-display text-[17px] italic text-ink-500">Tap to begin</p>
+              <label className="flex w-full cursor-pointer items-start gap-3 rounded-2xl border border-white/70 bg-parchment-50/80 px-4 py-3.5 text-left transition-all hover:border-bloom-200 hover:bg-white">
+                <input
+                  type="checkbox"
+                  checked={liveTranscribe}
+                  onChange={(e) => setLiveTranscribe(e.target.checked)}
+                  className="mt-0.5 h-3.5 w-3.5 rounded border-ink-300 text-bloom-600 focus:ring-bloom-400"
+                />
+                <span className="text-[13px] leading-snug">
+                  <span className="font-semibold text-ink-800">Live transcribe</span>
+                  <span className="mt-0.5 block text-ink-400">Words appear as you speak</span>
+                </span>
+              </label>
+            </>
+          )}
 
-        {state === "recording" && (
-          <button
-            onClick={stopRecording}
-            className="w-20 h-20 rounded-full bg-red-500 hover:bg-red-600 flex items-center justify-center shadow-lg transition-colors animate-pulse"
-            aria-label="Stop recording"
-          >
-            <span className="w-6 h-6 rounded bg-white" />
-          </button>
-        )}
-
-        {state === "stopping" && (
-          <div className="w-20 h-20 rounded-full bg-emerald-50 flex items-center justify-center">
-            <svg className="animate-spin h-8 w-8 text-emerald-400" viewBox="0 0 24 24" fill="none">
-              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z" />
-            </svg>
-          </div>
-        )}
-
-        {state === "idle" && (
-          <>
-            <p className="text-sm text-gray-400">Tap to record</p>
-            <label className="flex items-center gap-2 text-xs text-gray-500">
-              <input
-                type="checkbox"
-                checked={liveTranscribe}
-                onChange={(e) => setLiveTranscribe(e.target.checked)}
-                className="rounded border-slate-300 text-emerald-500 focus:ring-emerald-400"
-              />
-              Live transcribe (updates every 15s)
-            </label>
-          </>
-        )}
-
-        {error && <p className="text-sm text-red-500">{error}</p>}
+          {error && (
+            <div className="banner-danger w-full !py-2 !text-xs" role="alert">
+              {error}
+            </div>
+          )}
+        </div>
       </div>
 
       {state === "recording" && liveTranscribeEnabledRef.current && (
-        <div className="live-transcript w-full min-h-[75vh] rounded-3xl border border-emerald-100 bg-emerald-50/50 p-8 text-lg text-slate-700 leading-relaxed whitespace-pre-wrap">
-          {liveTranscript || "Listening…"}
+        <div className="card w-full min-h-[48vh] p-6 sm:p-8 shadow-float animate-rise">
+          <div className="mb-4 flex items-center gap-2">
+            <span className="chip-danger">Live</span>
+            <span className="text-[12px] text-ink-400">Streaming partial transcript</span>
+          </div>
+          <div className="font-display text-[1.45rem] leading-relaxed tracking-tight text-ink-800 sm:text-[1.7rem]">
+            {liveTranscript || <span className="italic text-ink-300">Listening…</span>}
+          </div>
         </div>
       )}
     </div>
